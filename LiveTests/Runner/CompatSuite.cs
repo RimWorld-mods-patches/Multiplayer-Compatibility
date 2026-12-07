@@ -77,6 +77,14 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     /// <summary>Spawns construction frames with all materials delivered.</summary>
     protected Task<JsonNode> SpawnFrames(params (string Name, string Def)[] things) => Spawn(true, things);
 
+    /// <summary>
+    /// Spawns construction frames holding <paramref name="materials"/> times their cost. A colonist can fail a
+    /// construction, which drops half of the frame's materials and puts a blueprint back: with its cost alone the frame
+    /// is never rebuilt, with more the colonists rebuild it.
+    /// </summary>
+    protected Task<JsonNode> SpawnFrames(int materials, params (string Name, string Def)[] things) =>
+        Spawn(true, things, materials: materials);
+
     /// <summary>Spawns forbidden items.</summary>
     protected Task<JsonNode> SpawnForbidden(params (string Name, string Def)[] things) => Spawn(false, things, forbidden: true);
 
@@ -88,12 +96,13 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         Spawn(false, things, powered: powered, floor: floor);
 
     private async Task<JsonNode> Spawn(bool frame, (string Name, string Def)[] things, bool forbidden = false, bool powered = false,
-        string? floor = null)
+        string? floor = null, int materials = 1)
     {
         foreach (var (name, def) in things)
             await host.RequestAsync("spawn", "spawned", new JsonObject
             {
                 ["name"] = name, ["def"] = def, ["frame"] = frame, ["forbidden"] = forbidden, ["powered"] = powered, ["floor"] = floor,
+                ["materials"] = materials,
             }, ct);
         return Arr(await WaitInspect(i => things.All(x => Spawned(i, x.Name))));
     }
