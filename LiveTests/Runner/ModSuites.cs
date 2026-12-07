@@ -292,6 +292,166 @@ internal sealed class QualityBuilderSuite : CompatSuite
     }
 }
 
+/// <summary>
+/// Common Sense with RPG Style Inventory: the unload and cancel-unload options Common Sense adds to the RPG gear tab's
+/// item menu, which compat syncs only when both mods are loaded.
+/// </summary>
+internal sealed class CommonSenseRpgInventorySuite : CompatSuite
+{
+    public static readonly SuiteDefinition Definition = MultiplayerSuite.Define(
+        "common-sense-rpg-inventory",
+        "Common Sense unload options in the RPG Style Inventory gear tab",
+        [
+            new(
+                "sandy.rpgstyleinventory.avilmask.revamped",
+                "RPG Style Inventory Revamped",
+                "https://steamcommunity.com/sharedfiles/filedetails/?id=2478833213"),
+            new("avilmask.commonsense", "Common Sense", "https://steamcommunity.com/sharedfiles/filedetails/?id=1561769193"),
+            Compat,
+        ],
+        (h, c, t) => new CommonSenseRpgInventorySuite(h, c, t));
+
+    private const string GearTab = "Sandy_Detailed_RPG_Inventory.Sandy_Detailed_RPG_GearTab";
+    private const string Checker = "CommonSense.CompUnloadChecker";
+
+    public CommonSenseRpgInventorySuite(Peer hostPeer, Peer clientPeer, CancellationToken token)
+        : base(hostPeer, clientPeer, token)
+    {
+    }
+
+    protected override string Prefix => "CSRPG";
+    protected override string[] CompatFor => ["avilmask.commonsense", "sandy.rpgstyleinventory.avilmask.revamped"];
+
+    // Worn apparel is not spawned, so read its saved XML directly. Common Sense saves the mark only while it is set.
+    private static bool MarkedToUnload(JsonObject i)
+    {
+        var saved = XElement.Parse((string)i["things"]!["apparel"]!["saved"]!);
+        return Value(saved, "CommonSenseShouldUnload") == "True";
+    }
+
+    private Task ChooseFromItemMenu(Peer peer, string optionKey)
+    {
+        return Invoke(
+            peer,
+            GearTab,
+            "PopupMenu",
+            args: ["colonist", "apparel", "false"],
+            select: "colonist",
+            newInstance: true,
+            chooseOption: true,
+            optionKey: optionKey);
+    }
+
+    protected override IEnumerable<ModCase> ModCases()
+    {
+        return
+        [
+            new("A colonist and the apparel they wear", async () =>
+                new JsonArray(await Name("colonist", "colonist"), await Name("apparel", "apparel", of: "colonist"))),
+            // Drawing a gear row asks Common Sense for the item's checker, which used to create and mark it on the
+            // client only.
+            new("Client looks at the apparel in the gear tab; the peers stay the same", async () =>
+            {
+                await Invoke(client, Checker, "GetChecker", args: ["apparel", "false", "true"], select: "colonist");
+                return Arr(await WaitInspect());
+            }),
+            new("Client marks the apparel to unload from the item menu", async () =>
+            {
+                await ChooseFromItemMenu(client, "UnloadThing");
+                return Arr(await WaitInspect(MarkedToUnload));
+            }),
+            new("Host cancels the unload", async () =>
+            {
+                await ChooseFromItemMenu(host, "UnloadThingCancel");
+                return Arr(await WaitInspect(i => !MarkedToUnload(i)));
+            }),
+            // Cancelling the unload of an overloaded pawn drops the item through the vanilla gear tab, for the pawn the
+            // synced selection holds.
+            new("An overloaded colonist: 150 steel in their inventory", async () =>
+            {
+                var given = await host.RequestAsync("give", "given", new JsonObject
+                {
+                    ["to"] = "colonist",
+                    ["def"] = "Steel",
+                    ["count"] = 150,
+                }, ct);
+                return new JsonObject
+                {
+                    ["given"] = given.DeepClone(),
+                    ["both"] = Arr(await WaitInspect()),
+                };
+            }),
+            new("Client marks the apparel to unload again", async () =>
+            {
+                await ChooseFromItemMenu(client, "UnloadThing");
+                return Arr(await WaitInspect(MarkedToUnload));
+            }),
+            new("Host cancels it, and the overloaded colonist takes the apparel off and drops it", async () =>
+            {
+                await ChooseFromItemMenu(host, "UnloadThingCancel");
+                var running = await RunUntil(i => Spawned(i, "apparel"));
+                var paused = await WaitInspect(i => Spawned(i, "apparel"));
+                return new JsonObject
+                {
+                    ["running"] = Arr(running),
+                    ["paused"] = Arr(paused),
+                };
+            }),
+        ];
+    }
+}
+
+/// <summary>
+/// Simple Sidearms: dropping a weapon through its weapon assignment, which its gizmo calls and compat syncs. Its
+/// Workshop build lists RimWorld up to 1.6, and players run it on 1.7.
+/// </summary>
+internal sealed class SimpleSidearmsSuite : CompatSuite
+{
+    public static readonly SuiteDefinition Definition = MultiplayerSuite.Define(
+        "simple-sidearms",
+        "Simple Sidearms weapon drop",
+        [
+            new(
+                "petetimessix.simplesidearms",
+                "Simple sidearms",
+                "https://steamcommunity.com/sharedfiles/filedetails/?id=927155256",
+                AnyGameVersion: true),
+            Compat,
+        ],
+        (h, c, t) => new SimpleSidearmsSuite(h, c, t));
+
+    private const string WeaponAssignment = "PeteTimesSix.SimpleSidearms.Utilities.WeaponAssingment";
+
+    public SimpleSidearmsSuite(Peer hostPeer, Peer clientPeer, CancellationToken token)
+        : base(hostPeer, clientPeer, token)
+    {
+    }
+
+    protected override string Prefix => "SS";
+    protected override string[] CompatFor => ["petetimessix.simplesidearms"];
+
+    protected override IEnumerable<ModCase> ModCases()
+    {
+        return
+        [
+            new("An armed colonist and their weapon", async () =>
+                new JsonArray(await Name("colonist", "armed"), await Name("weapon", "weapon", of: "colonist"))),
+            // Pawn, weapon, intentional drop, and forget it: a remembered sidearm is picked up again at once.
+            new("Client drops the weapon", async () =>
+            {
+                await Invoke(client, WeaponAssignment, "DropSidearm", args: ["colonist", "weapon", "true", "true"], select: "colonist");
+                var running = await RunUntil(i => Spawned(i, "weapon"));
+                var paused = await WaitInspect(i => Spawned(i, "weapon"));
+                return new JsonObject
+                {
+                    ["running"] = Arr(running),
+                    ["paused"] = Arr(paused),
+                };
+            }),
+        ];
+    }
+}
+
 /// <summary>Mods whose compat has no button a test can press here; the suite checks that compat patches them cleanly.</summary>
 internal sealed class LoadOnlySuite(Peer hostPeer, Peer clientPeer, CancellationToken token, string prefix, string packageId)
     : CompatSuite(hostPeer, clientPeer, token)

@@ -273,6 +273,14 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
             .Where(p => (bool?)p.Value!["spawned"] == true && p.Value["saved"] is not null)
             .ToDictionary(p => p.Key, p => XElement.Parse((string)p.Value!["saved"]!));
 
+    // Also things that are not spawned, such as worn apparel.
+    private static Dictionary<string, XElement> SavedAll(JsonObject inspected)
+    {
+        return inspected["things"]!.AsObject()
+            .Where(p => p.Value!["saved"] is not null)
+            .ToDictionary(p => p.Key, p => XElement.Parse((string)p.Value!["saved"]!));
+    }
+
     // The saved XML is long; name what differs rather than print it.
     private static string Differences(JsonObject host, JsonObject client)
     {
@@ -280,12 +288,13 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         foreach (var group in new[] { "counts", "areas", "designations", "windows" })
             if (!JsonNode.DeepEquals(host[group], client[group]))
                 parts.Add($"{group} host {host[group]?.ToJsonString()} client {client[group]?.ToJsonString()}");
-        var (h, c) = (Saved(host), Saved(client));
+        var (h, c) = (SavedAll(host), SavedAll(client));
         foreach (var n in h.Keys.Union(c.Keys).Order())
         {
             if (!h.TryGetValue(n, out var hx) || !c.TryGetValue(n, out var cx)) { parts.Add($"{n} exists on one peer only"); continue; }
-            var diffs = hx.Descendants().Where(e => !e.HasElements)
-                .Select(e => (e.Name.LocalName, Host: e.Value, Client: Value(cx, e.Name.LocalName)))
+            // Leaf elements of both, so an element saved on one peer only is named too.
+            var diffs = hx.Descendants().Concat(cx.Descendants()).Where(e => !e.HasElements).Select(e => e.Name.LocalName).Distinct()
+                .Select(name => (LocalName: name, Host: Value(hx, name), Client: Value(cx, name)))
                 .Where(d => d.Host != d.Client).Take(5).Select(d => $"{d.LocalName} host {d.Host} client {d.Client}").ToList();
             if (diffs.Count > 0 || !XNode.DeepEquals(hx, cx)) parts.Add($"{n}: " + string.Join(", ", diffs.DefaultIfEmpty("saved XML differs")));
         }

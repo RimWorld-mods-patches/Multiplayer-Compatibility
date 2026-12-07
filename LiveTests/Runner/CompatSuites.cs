@@ -18,6 +18,7 @@ internal static partial class Suites
         SmarterConstructionSuite.Definition,
         LoadOnlySuite.Define("dubs-mint-menus", "Dubs Mint Menus; compat hands it Multiplayer's sync methods", "DMM",
             new("dubwise.dubsmintmenus", "Dubs Mint Menus", "https://github.com/Dubwise56/Dubs-Mint-Menus")),
+        SimpleSidearmsSuite.Definition,
         VfeSecuritySuite.Definition,
         LoadOnlySuite.Define("vanilla-events-expanded", "Vanilla Events Expanded; its synced choices are in letters and debug tools",
             "VEE", CompatSuite.VanillaExpanded("vanillaexpanded.vee", "Vanilla Events Expanded", "VanillaEventsExpanded"), CompatSuite.VanillaExpandedFramework),
@@ -26,11 +27,14 @@ internal static partial class Suites
         VanillaHairExpandedSuite.Definition,
         DubsBadHygieneSuite.Definition,
         RpgStyleInventorySuite.Definition,
+        CommonSenseRpgInventorySuite.Definition,
         QualityBuilderSuite.Definition,
         VfePiratesSuite.Definition,
         Insectoids2Suite.Definition,
         TheGeneratorSuite.Definition,
         LoadOnlySuite.Define("designator-shapes", "Designator Shapes; its undo history is per player", "DS",
             new("merthsoft.designatorshapes", "Designator Shapes", "https://github.com/merthsoft/designator-shapes")),
+        // A player's whole mod list rather than one mod.
+        DefaultModsSuite.Definition,
     ]);
 }
