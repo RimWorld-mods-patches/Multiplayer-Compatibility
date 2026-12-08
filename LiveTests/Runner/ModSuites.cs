@@ -53,7 +53,8 @@ internal sealed class SmarterConstructionSuite(Peer hostPeer, Peer clientPeer, C
 
     protected override IEnumerable<ModCase> ModCases() =>
     [
-        new("Wall frames with their materials delivered", () => SpawnFrames(Walls.Select(w => (w, "Wall")).ToArray())),
+        // Ten times the wood: enough to rebuild a wall after about nine failed attempts, so SC04 never waits on wood.
+        new("Wall frames with their materials delivered", () => SpawnFrames(10, Walls.Select(w => (w, "Wall")).ToArray())),
         // Smarter Construction picks the next frame with its own random number generator, which compat redirects.
         new("Colonists finish the walls in the same order on both peers", async () =>
         {
