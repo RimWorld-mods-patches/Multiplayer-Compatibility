@@ -79,8 +79,9 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
 
     /// <summary>
     /// Spawns construction frames holding <paramref name="materials"/> times their cost. A colonist can fail a
-    /// construction, which drops half of the frame's materials and puts a blueprint back: with its cost alone the frame
-    /// is never rebuilt, with more the colonists rebuild it.
+    /// construction, which drops half of the frame's materials and puts a blueprint back, whose frame takes the cost
+    /// again: with its cost alone the frame is never rebuilt, and n failures of one frame take about n + 1 times its cost.
+    /// A finished frame destroys what it holds beyond its cost.
     /// </summary>
     protected Task<JsonNode> SpawnFrames(int materials, params (string Name, string Def)[] things) =>
         Spawn(true, things, materials: materials);
