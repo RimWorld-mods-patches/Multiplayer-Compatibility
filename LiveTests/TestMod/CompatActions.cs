@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using LudeonTK;
 using Multiplayer.Client;
@@ -13,6 +14,50 @@ public static partial class Actions
     static partial void RegisterCasePack()
     {
         Sync.RegisterSyncMethod(typeof(Actions), nameof(GiveNamed));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(ClearAround));
+    }
+
+    /// <summary>
+    /// Clears the square of "radius" cells around the named thing "around" on every peer: rock, plants and other
+    /// buildings are removed, impassable ground becomes soil. For a fixture that needs open ground around it whatever
+    /// map the game generated, such as a shooting range's stand cells.
+    /// </summary>
+    [DebugAction(Category, "Live: clear", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void ClearRequest()
+    {
+        var request = Request();
+        ClearAround(Str(request, "around"), request.GetProperty("radius").GetInt32());
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void ClearAround(string around, int radius)
+    {
+        RequireSynchronized("Clearing must be synchronized");
+        var center = NamedThing(around);
+        Require(center is { Spawned: true }, $"{around} is not spawned");
+        var map = center.Map;
+        var keep = Named.ids.Values.ToHashSet();
+        var cleared = 0;
+        foreach (var cell in CellRect.CenteredOn(center.Position, radius).ClipInsideMap(map))
+        {
+            foreach (var thing in cell.GetThingList(map).ToList())
+            {
+                if (thing is Pawn || !thing.def.destroyable || keep.Contains(thing.thingIDNumber) || !(thing is Building || thing is Plant))
+                {
+                    continue;
+                }
+
+                thing.Destroy();
+                cleared++;
+            }
+
+            if (cell.GetTerrain(map).passability != Traversability.Standable)
+            {
+                map.terrainGrid.SetTerrain(cell, TerrainDefOf.Soil);
+            }
+        }
+
+        Emit("cleared", new { around, radius, cleared });
     }
 
     /// <summary>Puts "count" of item "def" into the inventory of the named pawn "to", on every peer.</summary>

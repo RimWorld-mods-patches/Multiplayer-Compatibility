@@ -1,0 +1,7 @@
+[
+  {
+    "id": "mp-cursor-while-rejoining",
+    "pattern": "MpServerLog Error: No handler for packet Server_(Cursor|PlayerList) in state ClientLoading",
+    "description": "Multiplayer sends cursors and the player list to a client that is still loading the game; it happens when a suite rejoins the client after a failed case, which the suite already reports"
+  }
+]

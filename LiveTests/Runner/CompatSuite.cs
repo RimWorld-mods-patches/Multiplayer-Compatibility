@@ -55,10 +55,36 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     public override List<CaseResult> Cases => cases ??=
         AllCases.Select((c, i) => new CaseResult($"{Prefix}{i + 1:00}", c.Name)).ToList();
 
+    /// <summary>
+    /// Whether a failed case of the mod is followed by the next one rather than stopping the suite. The client rejoins
+    /// in between, so it reloads the host's game and the next case starts from one state on both peers. For suites
+    /// whose cases are independent and several of which are expected to fail until compat syncs them.
+    /// </summary>
+    protected virtual bool ResyncAfterFailure => false;
+
     public override async Task RunAsync()
     {
         for (var i = 0; i < AllCases.Count; i++)
-            await Step(Cases[i].Id, AllCases[i].Run, AllCases[i].Needs);
+        {
+            try
+            {
+                await Step(Cases[i].Id, AllCases[i].Run, AllCases[i].Needs);
+            }
+            // The first two cases set up the session; nothing after them can run without it.
+            catch (CaseFailure) when (ResyncAfterFailure && i >= 2 && i < (AllCases.Count - 1))
+            {
+                await ResyncAsync();
+            }
+        }
+    }
+
+    /// <summary>Rejoins the client, which reloads the host's game, so the next case starts from one state.</summary>
+    private async Task ResyncAsync()
+    {
+        Console.WriteLine("Rejoining the client, so the next case starts from the host's game...");
+        await host.InvokeAsync("pause", ct);
+        await client.EventAsync("rejoin", "rejoin_requested", ct);
+        await WaitPair(p => (bool?)p[1]["rejoin_reconstructed"] == true, 180);
     }
 
     private Task<JsonNode> CompatInitialized()
@@ -185,6 +211,80 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
                 throw new CaseBlocked($"the {peer.Role} game ran no OnGUI: its window was covered or minimized, "
                     + "and RimWorld 1.7 draws no UI for a window that is not shown. Keep both game windows visible");
             throw new CaseFailure($"{peer.Role} did not make the change: {status.ToJsonString()}");
+        }
+    }
+
+    /// <summary>
+    /// Clears the ground around a named thing on both peers, so a fixture that needs open ground has it on whatever
+    /// map the game generated.
+    /// </summary>
+    protected async Task<JsonNode> ClearAroundAsync(string around, int radius)
+    {
+        await host.RequestAsync("clear", "cleared", new JsonObject { ["around"] = around, ["radius"] = radius }, ct);
+        return Arr(await WaitInspect());
+    }
+
+    /// <summary>Reads named things' fields or properties on one peer by path, keyed "thing:path"; see the read action.</summary>
+    protected async Task<JsonObject> ReadAsync(Peer peer, (string Thing, string Path)[] reads)
+    {
+        var request = new JsonObject
+        {
+            ["reads"] = new JsonArray(reads.Select(r => (JsonNode)new JsonObject { ["thing"] = r.Thing, ["path"] = r.Path }).ToArray()),
+        };
+        var result = await peer.RequestAsync("read", "read", request, ct);
+        return result["values"]!.DeepClone().AsObject();
+    }
+
+    /// <summary>The value of a read, as WaitPeersAsync returns it.</summary>
+    protected static string? ReadValue(JsonObject report, string thing, string path)
+    {
+        return (string?)report["reads"]?[thing + ":" + path];
+    }
+
+    /// <summary>
+    /// Waits until both peers are healthy and report the same state groups (the harness's state action; null for
+    /// none) and the same reads, and the condition holds on the host's report. A difference that outlasts the
+    /// timeout fails with each entry that differs. Returns the host's report, then the client's.
+    /// </summary>
+    protected async Task<JsonObject[]> WaitPeersAsync(JsonObject? state, (string Thing, string Path)[] reads,
+        Func<JsonObject, bool>? condition = null, int timeoutSeconds = 30)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        while (true)
+        {
+            await WaitPair(timeoutSeconds: timeoutSeconds);
+            var pair = new JsonObject[2];
+            for (var i = 0; i < 2; i++)
+            {
+                var peer = i == 0 ? host : client;
+                pair[i] = new JsonObject
+                {
+                    ["state"] = state == null ? null : (await peer.RequestAsync("state", "state", (JsonObject)state.DeepClone(), ct)).DeepClone(),
+                    ["reads"] = reads.Length == 0 ? null : await ReadAsync(peer, reads),
+                };
+            }
+
+            var differences = Acceptance.Differences(pair[0], pair[1], host.Role, client.Role);
+            string last;
+            if (differences.Count > 0)
+            {
+                last = "peers differ: " + string.Join("; ", differences.Take(10));
+            }
+            else if (condition == null || condition(pair[0]))
+            {
+                return pair;
+            }
+            else
+            {
+                last = "condition not met: " + pair[0].ToJsonString();
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                throw new CaseFailure("Peers did not agree: " + last);
+            }
+
+            await Task.Delay(500, ct);
         }
     }
 
