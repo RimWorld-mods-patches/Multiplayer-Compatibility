@@ -33,18 +33,18 @@ internal sealed class VfeSecuritySuite(Peer hostPeer, Peer clientPeer, Cancellat
 
     protected override IEnumerable<ModCase> ModCases() =>
     [
-        new("Concealed barrier with a charged battery", async () =>
+        new("VFES01", "Concealed barrier with a charged battery", async () =>
             new JsonObject { ["spawned"] = await SpawnPowered(("barrier", "VFES_ConcealedBarrier")), ["ready"] = Arr(await UntilReady()) }),
         // The mod's own action transitions every selected barrier, and compat makes the synced call act on the one
         // pressed: without the sync, only the presser's barrier goes down.
-        new("Client submerges it", async () =>
+        new("VFES02", "Client submerges it", async () =>
         {
             await PressLabel(client, "barrier", "VFES_Submerge");
             var running = await RunUntilThings(t => Submerged(t["barrier"]));
             var paused = await WaitThings(t => Submerged(t["barrier"]));
             return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(paused) };
         }),
-        new("Host deploys it after the cooldown", async () =>
+        new("VFES03", "Host deploys it after the cooldown", async () =>
         {
             await UntilReady();
             await PressLabel(host, "barrier", "VFES_Deploy");
@@ -52,7 +52,7 @@ internal sealed class VfeSecuritySuite(Peer hostPeer, Peer clientPeer, Cancellat
             var paused = await WaitThings(t => !Submerged(t["barrier"]));
             return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(paused) };
         }),
-        new("Save/reload keeps a submerged barrier", async () =>
+        new("VFES04", "Save/reload keeps a submerged barrier", async () =>
         {
             await UntilReady();
             await PressLabel(client, "barrier", "VFES_Submerge");
@@ -79,18 +79,18 @@ internal sealed class VanillaFurnitureExpandedSuite(Peer hostPeer, Peer clientPe
 
     protected override IEnumerable<ModCase> ModCases() =>
     [
-        new("Synchronized small bin", () => Spawn(("bin", "Bin_Small"))),
-        new("Client drags the cleanup slider to 50%", async () =>
+        new("VFE01", "Synchronized small bin", () => Spawn(("bin", "Bin_Small"))),
+        new("VFE02", "Client drags the cleanup slider to 50%", async () =>
         {
             var set = await GuiGizmo(client, "bin", Slider, Comp, "cleanupTarget", 0.5f);
             return new JsonObject { ["set"] = set.DeepClone(), ["both"] = Arr(await WaitThings(t => Target(t["bin"]) == "0.5")) };
         }),
-        new("Host drags it to 25%", async () =>
+        new("VFE03", "Host drags it to 25%", async () =>
         {
             await GuiGizmo(host, "bin", Slider, Comp, "cleanupTarget", 0.25f);
             return Arr(await WaitThings(t => Target(t["bin"]) == "0.25"));
         }),
-        new("Save/reload keeps the threshold", () => SaveReloadKeeps(("bin", "cleanupTarget"))),
+        new("VFE04", "Save/reload keeps the threshold", () => SaveReloadKeeps(("bin", "cleanupTarget"))),
     ];
 }
 
@@ -118,10 +118,10 @@ internal sealed class VanillaHairExpandedSuite(Peer hostPeer, Peer clientPeer, C
 
     protected override IEnumerable<ModCase> ModCases() =>
     [
-        new("A barber table and a colonist", async () =>
+        new("VHE01", "A barber table and a colonist", async () =>
             new JsonObject { ["table"] = await Spawn(("table", "VHE_TableBarber")), ["colonist"] = await Name("colonist", "colonist") }),
         // The order is a job, which Multiplayer syncs; the job opens the window inside the simulation, so on both peers.
-        new("Client sends the colonist to change hairstyle; the window opens on both peers", async () =>
+        new("VHE02", "Client sends the colonist to change hairstyle; the window opens on both peers", async () =>
         {
             await Invoke(client, "VanillaHairExpanded.Building_HairdressingTable", "GetFloatMenuOptions", args: ["colonist"],
                 on: "table", chooseOption: true, optionKey: "VanillaHairExpanded.ChangeHairstyle");
@@ -129,7 +129,7 @@ internal sealed class VanillaHairExpandedSuite(Peer hostPeer, Peer clientPeer, C
             var paused = await WaitInspect(Open);
             return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(paused) };
         }),
-        new("Client picks another hairstyle in the window", async () =>
+        new("VHE03", "Client picks another hairstyle in the window", async () =>
         {
             var current = Hair((await WaitInspect(Open))[0]);
             newHair = current == "Scatman" ? "Revolt" : "Scatman";
@@ -137,7 +137,7 @@ internal sealed class VanillaHairExpandedSuite(Peer hostPeer, Peer clientPeer, C
             return new JsonObject { ["from"] = current, ["set"] = set.DeepClone() };
         }),
         // Confirm sets the job's new hairstyle and closes the window; the colonist then restyles at the table.
-        new("Client confirms; the colonist gets the new hair on both peers", async () =>
+        new("VHE04", "Client confirms; the colonist gets the new hair on both peers", async () =>
         {
             await Invoke(client, Dialog, "SetHairstyle", on: "window", closeWindow: true);
             var running = await RunUntil(i => !Open(i) && Hair(i) == newHair, timeoutSeconds: 180);
@@ -170,7 +170,7 @@ internal sealed class VfePiratesSuite(Peer hostPeer, Peer clientPeer, Cancellati
 
     protected override IEnumerable<ModCase> ModCases() =>
     [
-        new("Warcasket research, a powered foundry and a colonist who can fight", async () =>
+        new("VFEP01", "Warcasket research, a powered foundry and a colonist who can fight", async () =>
         {
             var research = await Research("VFEP_Warcaskets");
             var foundry = await SpawnPowered(("foundry", "VFEP_WarcasketFoundry"));
@@ -180,17 +180,17 @@ internal sealed class VfePiratesSuite(Peer hostPeer, Peer clientPeer, Cancellati
         }),
         // The order is a job, which Multiplayer syncs; the colonist walks to the foundry, and the entombing job opens
         // the window inside the simulation, so on both peers.
-        new("Client orders the colonist entombed; the window opens on both peers", async () =>
+        new("VFEP02", "Client orders the colonist entombed; the window opens on both peers", async () =>
         {
             await Invoke(client, "VFEPirates.Building_WarcasketFoundry", "GetFloatMenuOptions", args: ["colonist"],
                 on: "foundry", chooseOption: true, optionKey: "VFEPirates.EntombInWarcasket");
             var running = await RunUntil(Open, timeoutSeconds: 180);
             return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(await WaitInspect(Open)) };
         }),
-        new("Client paints the helmet red while the window draws", async () =>
+        new("VFEP03", "Client paints the helmet red while the window draws", async () =>
             (JsonNode)(await GuiWindow(client, Dialog, "project.colorHelmet", new JsonArray(1f, 0f, 0f, 1f))).DeepClone()),
         // Accept closes the window and hands the project to the foundry, which saves it.
-        new("Client accepts; both foundries keep the red helmet", async () =>
+        new("VFEP04", "Client accepts; both foundries keep the red helmet", async () =>
         {
             await Invoke(client, Dialog, "OnAcceptKeyPressed", on: "window");
             var both = await WaitInspect(i => !Open(i) && Helmet(i) == "RGBA(1.000, 0.000, 0.000, 1.000)");
@@ -216,15 +216,15 @@ internal sealed class TheGeneratorSuite(Peer hostPeer, Peer clientPeer, Cancella
 
     protected override IEnumerable<ModCase> ModCases() =>
     [
-        new("Synchronized steam genetron", () => Spawn(("genetron", "VQE_Genetron_SteamPowered"))),
+        new("VQEG01", "Synchronized steam genetron", () => Spawn(("genetron", "VQE_Genetron_SteamPowered"))),
         // The button opens the window on the clicker's game only, as in play; compat syncs the slider's field.
-        new("Client opens steam tuning and moves the maintenance slider", async () =>
+        new("VQEG02", "Client opens steam tuning and moves the maintenance slider", async () =>
         {
             await PressLabel(client, "genetron", "VQE_GenetronSteamTuning");
             var set = await GuiWindow(client, Tuning, "building.maintenanceMultiplier", 1.5f);
             return new JsonObject { ["set"] = set.DeepClone(), ["both"] = Arr(await WaitThings(t => Maintenance(t["genetron"]) == "1.5")) };
         }),
-        new("Save/reload keeps the setting", () => SaveReloadKeeps(("genetron", "maintenanceMultiplier"))),
+        new("VQEG03", "Save/reload keeps the setting", () => SaveReloadKeeps(("genetron", "maintenanceMultiplier"))),
     ];
 }
 
@@ -243,15 +243,15 @@ internal sealed class Insectoids2Suite(Peer hostPeer, Peer clientPeer, Cancellat
 
     protected override IEnumerable<ModCase> ModCases() =>
     [
-        new("Synchronized sorne hive", () => Spawn(("hive", "VFEI2_ArtificialSorneHive"))),
+        new("VFEI01", "Synchronized sorne hive", () => Spawn(("hive", "VFEI2_ArtificialSorneHive"))),
         // The hive gizmo's menu calls ChangePawnKind; the harness calls it from the interface, as that menu does.
-        new("Client switches the hive to megapedes", async () =>
+        new("VFEI02", "Client switches the hive to megapedes", async () =>
         {
             var target = Kind((await Things())["hive"]) == "VFEI2_Megapede" ? "Megaspider" : "VFEI2_Megapede";
             await Invoke(client, "VFEInsectoids.CompHive", "ChangePawnKind", args: [target], on: "hive");
             return Arr(await WaitThings(t => Kind(t["hive"]) == target));
         }),
-        new("Save/reload keeps the choice", () => SaveReloadKeeps(("hive", "chosenKind"))),
+        new("VFEI03", "Save/reload keeps the choice", () => SaveReloadKeeps(("hive", "chosenKind"))),
     ];
 }
 
@@ -276,13 +276,13 @@ internal sealed class VfeFactorySuite(Peer hostPeer, Peer clientPeer, Cancellati
 
     protected override IEnumerable<ModCase> ModCases() =>
     [
-        new("Synchronized automated smelter on factory floor", () => SpawnOnFloor("VFEF_FactoryFloor", false, ("smelter", "VFEFactory_AutomatedSmelter"))),
-        new("Client opens overclock and moves the slider to 150%", async () =>
+        new("VEFP01", "Synchronized automated smelter on factory floor", () => SpawnOnFloor("VFEF_FactoryFloor", false, ("smelter", "VFEFactory_AutomatedSmelter"))),
+        new("VEFP02", "Client opens overclock and moves the slider to 150%", async () =>
         {
             await PressLabel(client, "smelter", "VFEFactory_Overclock");
             var set = await GuiWindow(client, Overclock, "building.overclockMultiplier", 1.5f);
             return new JsonObject { ["set"] = set.DeepClone(), ["both"] = Arr(await WaitThings(t => Multiplier(t["smelter"]) == "1.5")) };
         }),
-        new("Save/reload keeps the overclock", () => SaveReloadKeeps(("smelter", "overclockMultiplier"))),
+        new("VEFP03", "Save/reload keeps the overclock", () => SaveReloadKeeps(("smelter", "overclockMultiplier"))),
     ];
 }

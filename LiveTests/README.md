@@ -5,6 +5,8 @@ Each suite runs compat against one mod in two native RimWorld 1.7 games, a host 
 Multiplayer: it checks that compat initializes for the mod on both peers and logs no error while patching it, and
 its own cases press the mod's buttons, call its methods or use its designators on one peer and compare what the
 named things save on both. A sync patch that is missing changes only the presser's game, and the case fails.
+A report lists the two setup cases as `<prefix>-join` and `<prefix>-compat`, such as `MT-join`, then the mod's own
+cases by the IDs their ticket gives them, from `MT01`.
 [COMPAT-COVERAGE.md](COMPAT-COVERAGE.md) ranks the patched mods by popularity and lists the suites and what they
 found.
 

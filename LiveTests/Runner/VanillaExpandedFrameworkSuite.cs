@@ -23,13 +23,13 @@ internal sealed class VanillaExpandedFrameworkSuite(Peer hostPeer, Peer clientPe
 
     protected override IEnumerable<ModCase> ModCases() =>
     [
-        new("Synchronized chemfuel tank and tap", () => Spawn(("tank", "PS_ChemfuelTank"), ("tap", "VCHE_ChemfuelTap"))),
-        new("Client toggles tank extraction", async () =>
+        new("VEF01", "Synchronized chemfuel tank and tap", () => Spawn(("tank", "PS_ChemfuelTank"), ("tap", "VCHE_ChemfuelTap"))),
+        new("VEF02", "Client toggles tank extraction", async () =>
         {
             await PressField(client, "tank", Storage, "extractGizmo");
             return Arr(await WaitThings(t => Value(t["tank"], "markedForExtract") == "True"));
         }),
-        new("Tap output stack buttons from both peers", async () =>
+        new("VEF03", "Tap output stack buttons from both peers", async () =>
         {
             var start = int.Parse(Value((await Things())["tap"], "maxHeldThingStackSize") ?? "10");
             await PressField(host, "tap", Converter, "augment10");
@@ -38,7 +38,7 @@ internal sealed class VanillaExpandedFrameworkSuite(Peer hostPeer, Peer clientPe
             var minus = await WaitThings(t => Value(t["tap"], "maxHeldThingStackSize") == (start + 9).ToString());
             return new JsonObject { ["plus_10"] = Arr(plus), ["minus_1"] = Arr(minus) };
         }),
-        new("Save/reload keeps the pipe buildings' state",
+        new("VEF04", "Save/reload keeps the pipe buildings' state",
             () => SaveReloadKeeps(("tank", "markedForExtract"), ("tap", "maxHeldThingStackSize"))),
     ];
 }
