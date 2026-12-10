@@ -1,5 +1,10 @@
 [
   {
+    "id": "right-click-menu-without-options",
+    "pattern": "Created FloatMenu with no options\\. Closing\\.",
+    "description": "The harness's right-click action opens the menu even when the selected pawns have no option at the thing, and RimWorld logs that it closed it; build-from-inventory opens one on purpose, where vanilla offers no delivery from an inventory"
+  },
+  {
     "id": "mp-cursor-while-rejoining",
     "pattern": "MpServerLog Error: No handler for packet Server_(Cursor|PlayerList) in state ClientLoading",
     "description": "Multiplayer sends cursors and the player list to a client that is still loading the game; it happens when a suite rejoins the client after a failed case, which the suite already reports"
