@@ -15,7 +15,10 @@ public static partial class Actions
     {
         Sync.RegisterSyncMethod(typeof(Actions), nameof(GiveNamed));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(ClearAround));
+        RegisterFixtures();
     }
+
+    static partial void RegisterFixtures();
 
     /// <summary>
     /// Clears the square of "radius" cells around the named thing "around" on every peer: rock, plants and other

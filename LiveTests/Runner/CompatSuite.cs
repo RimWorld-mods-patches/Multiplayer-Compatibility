@@ -241,6 +241,100 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         return (string?)report["reads"]?[thing + ":" + path];
     }
 
+    /// <summary>Sets a named thing's field or property by path on both peers, through a synchronized command.</summary>
+    protected async Task SetAsync(string thing, string path, string value)
+    {
+        await host.RequestAsync("set", "set", new JsonObject { ["thing"] = thing, ["path"] = path, ["value"] = value }, ct);
+    }
+
+    /// <summary>Sets a static field by path on each peer, as each player sets their own mod settings.</summary>
+    protected async Task SetStaticAsync(string type, string path, string value)
+    {
+        foreach (var peer in Peers)
+        {
+            await peer.RequestAsync("set static", "set", new JsonObject { ["type"] = type, ["path"] = path, ["value"] = value }, ct);
+        }
+    }
+
+    /// <summary>Calls a mod's static method with named things on both peers, through a synchronized command.</summary>
+    protected async Task CallAsync(string type, string method, params string[] args)
+    {
+        var request = new JsonObject
+        {
+            ["type"] = type, ["method"] = method, ["args"] = new JsonArray(args.Select(a => (JsonNode)a).ToArray()),
+        };
+        await host.RequestAsync("call", "called", request, ct);
+    }
+
+    /// <summary>Sets a dictionary entry of a mod's component to named things on both peers, through a synchronized command.</summary>
+    protected async Task PutAsync(string component, string field, string key, string value)
+    {
+        var request = new JsonObject { ["component"] = component, ["field"] = field, ["key"] = key, ["value"] = value };
+        await host.RequestAsync("put", "put", request, ct);
+    }
+
+    /// <summary>
+    /// Names the free colonist at this index, in thing ID order, on both peers. Returns its load ID, as saved games
+    /// refer to it.
+    /// </summary>
+    protected async Task<string> NameColonistAsync(string name, int index)
+    {
+        var named = await host.RequestAsync("name colonist", "named", new JsonObject { ["name"] = name, ["index"] = index }, ct);
+        return "Thing_" + (string?)named["def"] + (int)named["id"]!;
+    }
+
+    /// <summary>Puts a minified building into a named pawn's inventory on both peers.</summary>
+    protected async Task GiveMinifiedAsync(string to, string def)
+    {
+        await host.RequestAsync("give minified", "given", new JsonObject { ["to"] = to, ["def"] = def }, ct);
+    }
+
+    /// <summary>Chooses an option of a named thing's gizmo's right-click menu on one peer, by the option's label key.</summary>
+    protected async Task GizmoOptionAsync(Peer peer, string thing, string gizmo, string optionKey)
+    {
+        var request = new JsonObject { ["thing"] = thing, ["gizmo"] = gizmo, ["option_key"] = optionKey };
+        await peer.RequestAsync("gizmo option", "gizmo_option", request, ct);
+    }
+
+    /// <summary>
+    /// Runs the game at normal speed until the condition holds on the host's state report, then pauses. The peers are
+    /// compared once paused, with WaitPeersAsync: while the game runs the client is a few ticks behind.
+    /// </summary>
+    protected async Task<JsonObject> RunUntilStateAsync(JsonObject state, Func<JsonObject, bool> condition, int timeoutSeconds = 120)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        await host.InvokeAsync("resume", ct);
+        try
+        {
+            while (true)
+            {
+                var report = await host.RequestAsync("state", "state", (JsonObject)state.DeepClone(), ct);
+                if (condition(report))
+                {
+                    return report;
+                }
+
+                if (DateTime.UtcNow >= deadline)
+                {
+                    throw new CaseFailure("The host's state did not reach the condition: " + report.ToJsonString());
+                }
+
+                await Task.Delay(500, ct);
+            }
+        }
+        finally
+        {
+            await host.InvokeAsync("pause", ct);
+        }
+    }
+
+    /// <summary>A component's saved XML in a state report, from every map, the game and the world.</summary>
+    protected static string SavedComponent(JsonObject state, string component)
+    {
+        var found = state["components"]?[component]?.AsObject();
+        return found == null ? "" : string.Join("\n", found.Select(f => (string?)f.Value));
+    }
+
     /// <summary>
     /// Waits until both peers are healthy and report the same state groups (the harness's state action; null for
     /// none) and the same reads, and the condition holds on the host's report. A difference that outlasts the
