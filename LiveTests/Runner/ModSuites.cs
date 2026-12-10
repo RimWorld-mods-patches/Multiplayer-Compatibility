@@ -18,19 +18,19 @@ internal sealed class CommonSenseSuite(Peer hostPeer, Peer clientPeer, Cancellat
 
     protected override IEnumerable<ModCase> ModCases() =>
     [
-        new("Synchronized stove", () => Spawn(("stove", "FueledStove"))),
+        new("CS01", "Synchronized stove", () => Spawn(("stove", "FueledStove"))),
         // Saved only when off: the default is on.
-        new("Client turns cleaning off", async () =>
+        new("CS02", "Client turns cleaning off", async () =>
         {
             await PressLabel(client, "stove", "DoCleanCompToggleLabel");
             return Arr(await WaitThings(t => Value(t["stove"], "active") == "False"));
         }),
-        new("Host turns cleaning back on", async () =>
+        new("CS03", "Host turns cleaning back on", async () =>
         {
             await PressLabel(host, "stove", "DoCleanCompToggleLabel");
             return Arr(await WaitThings(t => Value(t["stove"], "active") == null));
         }),
-        new("Save/reload keeps the toggle", async () =>
+        new("CS04", "Save/reload keeps the toggle", async () =>
         {
             await PressLabel(client, "stove", "DoCleanCompToggleLabel");
             await WaitThings(t => Value(t["stove"], "active") == "False");
@@ -53,10 +53,10 @@ internal sealed class SmarterConstructionSuite(Peer hostPeer, Peer clientPeer, C
 
     protected override IEnumerable<ModCase> ModCases() =>
     [
-        // Ten times the wood: enough to rebuild a wall after about nine failed attempts, so SC04 never waits on wood.
-        new("Wall frames with their materials delivered", () => SpawnFrames(10, Walls.Select(w => (w, "Wall")).ToArray())),
+        // Ten times the wood: enough to rebuild a wall after about nine failed attempts, so SC02 never waits on wood.
+        new("SC01", "Wall frames with their materials delivered", () => SpawnFrames(10, Walls.Select(w => (w, "Wall")).ToArray())),
         // Smarter Construction picks the next frame with its own random number generator, which compat redirects.
-        new("Colonists finish the walls in the same order on both peers", async () =>
+        new("SC02", "Colonists finish the walls in the same order on both peers", async () =>
         {
             // The quicktest map has walls of its own.
             var before = Count((await WaitInspect(count: ["Wall"]))[0], "counts", "Wall");
@@ -84,19 +84,19 @@ internal sealed class DubsBadHygieneSuite(Peer hostPeer, Peer clientPeer, Cancel
 
     protected override IEnumerable<ModCase> ModCases() =>
     [
-        new("Client adds a fertilizer area cell", async () =>
+        new("DBH01", "Client adds a fertilizer area cell", async () =>
         {
             await Designate(client, Fertilizer, new JsonObject { ["Adding"] = true });
             return Arr(await WaitInspect(i => FertilizerCells(i) == 1));
         }),
         // A designator built on the other peer starts with Adding = true; only the sync worker carries false.
-        new("Client removes it again", async () =>
+        new("DBH02", "Client removes it again", async () =>
         {
             await Designate(client, Fertilizer, new JsonObject { ["Adding"] = false });
             return Arr(await WaitInspect(i => FertilizerCells(i) == 0));
         }),
-        new("Synchronized sewage pipe", () => Spawn(("pipe", "sewagePipeStuff"))),
-        new("Client marks the pipe for removal", async () =>
+        new("DBH03", "Synchronized sewage pipe", () => Spawn(("pipe", "sewagePipeStuff"))),
+        new("DBH04", "Client marks the pipe for removal", async () =>
         {
             await Designate(client, RemovePlumbing, new JsonObject { ["RemovalMode"] = "sewagePipeStuff" }, at: "pipe");
             return Arr(await WaitInspect(i => Count(i, "designations", "Deconstruct") == 1));
@@ -117,9 +117,9 @@ internal sealed class RpgStyleInventorySuite(Peer hostPeer, Peer clientPeer, Can
 
     protected override IEnumerable<ModCase> ModCases() =>
     [
-        new("A colonist and the apparel they wear", async () =>
+        new("RPG01", "A colonist and the apparel they wear", async () =>
             new JsonArray(await Name("colonist", "colonist"), await Name("apparel", "apparel", of: "colonist"))),
-        new("Client drops the apparel from the gear tab", async () =>
+        new("RPG02", "Client drops the apparel from the gear tab", async () =>
         {
             await Invoke(client, "Sandy_Detailed_RPG_Inventory.Sandy_Detailed_RPG_GearTab", "InterfaceDrop",
                 args: ["apparel"], select: "colonist", newInstance: true);
@@ -145,18 +145,18 @@ internal sealed class AllowToolSuite(Peer hostPeer, Peer clientPeer, Cancellatio
 
     protected override IEnumerable<ModCase> ModCases() =>
     [
-        new("Forbidden steel and wood", () => SpawnForbidden(("steel", "Steel"), ("wood", "WoodLog"))),
-        new("Client allows everything on the map", async () =>
+        new("AT01", "Forbidden steel and wood", () => SpawnForbidden(("steel", "Steel"), ("wood", "WoodLog"))),
+        new("AT02", "Client allows everything on the map", async () =>
         {
             await Invoke(client, "AllowTool.Designator_AllowAll", "AllowAllTheThings", newInstance: true);
             return Arr(await WaitThings(t => !Forbidden(t["steel"]) && !Forbidden(t["wood"])));
         }),
-        new("A colonist who can fight and a downed hare", async () =>
+        new("AT03", "A colonist who can fight and a downed hare", async () =>
             new JsonArray(await Name("hunter", "fighter"), await SpawnPawn("hare", "Hare", downed: true))),
         // The option's delegate is synced through compat's worker for its closure, the code its 1.7 fix changed.
         // Without it Multiplayer syncs the ordered job instead, which loses the job's melee verb: the hare still dies
         // by another attack, so only the warning about the unresolved verb tells the two apart.
-        new("Client orders the hare finished off from the right-click menu", async () =>
+        new("AT04", "Client orders the hare finished off from the right-click menu", async () =>
         {
             await Invoke(client, "AllowTool.WorkGiver_FinishOff", "InjectThingFloatOptionIfNeeded",
                 args: ["hare", "hunter"], chooseOption: true);
@@ -234,19 +234,19 @@ internal sealed class QualityBuilderSuite : CompatSuite
         return
         [
             // A frame rather than a blueprint: the mod's default setting marks every new blueprint on its own.
-            new("Bed frame with its materials delivered", () => SpawnFrames(("bed", "Bed"))),
-            new("Client turns Quality Builder on from the gizmo", async () =>
+            new("QB01", "Bed frame with its materials delivered", () => SpawnFrames(("bed", "Bed"))),
+            new("QB02", "Client turns Quality Builder on from the gizmo", async () =>
             {
                 await PressLabel(client, "bed", Gizmo);
                 return Arr(await WaitInspect(i => On(Bed(i)) && Marked(i, "SkilledBuilder")));
             }),
-            new("Host turns it off", async () =>
+            new("QB03", "Host turns it off", async () =>
             {
                 await PressLabel(host, "bed", Gizmo);
                 return Arr(await WaitInspect(i => !On(Bed(i)) && Unmarked(i)));
             }),
             // The menu's choice acts on the selection it captured when it opened.
-            new("Client picks Excellent from the gizmo's right-click menu", async () =>
+            new("QB04", "Client picks Excellent from the gizmo's right-click menu", async () =>
             {
                 await Invoke(
                     client,
@@ -259,14 +259,14 @@ internal sealed class QualityBuilderSuite : CompatSuite
                 return Arr(await WaitInspect(
                     i => On(Bed(i)) && (MinQuality(Bed(i)) == "Excellent") && Marked(i, "SkilledBuilder5")));
             }),
-            new("Client clears it with the Unset Quality Builder designator", async () =>
+            new("QB05", "Client clears it with the Unset Quality Builder designator", async () =>
             {
                 await Designate(client, Unskilled, at: "bed");
                 return Arr(await WaitInspect(i => !On(Bed(i)) && Unmarked(i)));
             }),
             // The quality picked in the designator's right-click menu is the designator's own state. Multiplayer
             // builds a new designator for each synced designation, so only a sync worker that writes it keeps the pick.
-            new("Client marks it Good with the Set Quality Builder designator", async () =>
+            new("QB06", "Client marks it Good with the Set Quality Builder designator", async () =>
             {
                 var fields = new JsonObject
                 {
@@ -276,7 +276,7 @@ internal sealed class QualityBuilderSuite : CompatSuite
                 return Arr(await WaitInspect(
                     i => On(Bed(i)) && (MinQuality(Bed(i)) == "Good") && Marked(i, "SkilledBuilder4")));
             }),
-            new("Save/reload keeps the minimum quality", async () =>
+            new("QB07", "Save/reload keeps the minimum quality", async () =>
             {
                 await Invoke(
                     host,
@@ -347,28 +347,28 @@ internal sealed class CommonSenseRpgInventorySuite : CompatSuite
     {
         return
         [
-            new("A colonist and the apparel they wear", async () =>
+            new("CSRPG01", "A colonist and the apparel they wear", async () =>
                 new JsonArray(await Name("colonist", "colonist"), await Name("apparel", "apparel", of: "colonist"))),
             // Drawing a gear row asks Common Sense for the item's checker, which used to create and mark it on the
             // client only.
-            new("Client looks at the apparel in the gear tab; the peers stay the same", async () =>
+            new("CSRPG02", "Client looks at the apparel in the gear tab; the peers stay the same", async () =>
             {
                 await Invoke(client, Checker, "GetChecker", args: ["apparel", "false", "true"], select: "colonist");
                 return Arr(await WaitInspect());
             }),
-            new("Client marks the apparel to unload from the item menu", async () =>
+            new("CSRPG03", "Client marks the apparel to unload from the item menu", async () =>
             {
                 await ChooseFromItemMenu(client, "UnloadThing");
                 return Arr(await WaitInspect(MarkedToUnload));
             }),
-            new("Host cancels the unload", async () =>
+            new("CSRPG04", "Host cancels the unload", async () =>
             {
                 await ChooseFromItemMenu(host, "UnloadThingCancel");
                 return Arr(await WaitInspect(i => !MarkedToUnload(i)));
             }),
             // Cancelling the unload of an overloaded pawn drops the item through the vanilla gear tab, for the pawn the
             // synced selection holds.
-            new("An overloaded colonist: 150 steel in their inventory", async () =>
+            new("CSRPG05", "An overloaded colonist: 150 steel in their inventory", async () =>
             {
                 var given = await host.RequestAsync("give", "given", new JsonObject
                 {
@@ -382,12 +382,12 @@ internal sealed class CommonSenseRpgInventorySuite : CompatSuite
                     ["both"] = Arr(await WaitInspect()),
                 };
             }),
-            new("Client marks the apparel to unload again", async () =>
+            new("CSRPG06", "Client marks the apparel to unload again", async () =>
             {
                 await ChooseFromItemMenu(client, "UnloadThing");
                 return Arr(await WaitInspect(MarkedToUnload));
             }),
-            new("Host cancels it, and the overloaded colonist takes the apparel off and drops it", async () =>
+            new("CSRPG07", "Host cancels it, and the overloaded colonist takes the apparel off and drops it", async () =>
             {
                 await ChooseFromItemMenu(host, "UnloadThingCancel");
                 var running = await RunUntil(i => Spawned(i, "apparel"));
@@ -435,10 +435,10 @@ internal sealed class SimpleSidearmsSuite : CompatSuite
     {
         return
         [
-            new("An armed colonist and their weapon", async () =>
+            new("SS01", "An armed colonist and their weapon", async () =>
                 new JsonArray(await Name("colonist", "armed"), await Name("weapon", "weapon", of: "colonist"))),
             // Pawn, weapon, intentional drop, and forget it: a remembered sidearm is picked up again at once.
-            new("Client drops the weapon", async () =>
+            new("SS02", "Client drops the weapon", async () =>
             {
                 await Invoke(client, WeaponAssignment, "DropSidearm", args: ["colonist", "weapon", "true", "true"], select: "colonist");
                 var running = await RunUntil(i => Spawned(i, "weapon"));

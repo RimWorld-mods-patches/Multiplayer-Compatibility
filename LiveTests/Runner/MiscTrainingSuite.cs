@@ -45,15 +45,15 @@ internal sealed class MiscTrainingSuite : CompatSuite
 
     protected override bool ResyncAfterFailure => true;
 
-    // Runner case IDs start at MT03: MT01 and MT02 are the host/join and compat cases. The ticket's IDs are in brackets.
     protected override IEnumerable<ModCase> ModCases()
     {
         return
         [
-            new("[MT01] Client toggles the shooting range's repairing; the field and its home-area cell agree", ToggleRepairingAsync),
-            new("[MT02] Client turns off the shooting range's auto-rearm", ToggleAutoRearmAsync),
-            new("[MT03] Client orders a drafted colonist to practice shooting from the right-click menu", PracticeShootingAsync),
-            new("[MT03] Client orders a drafted colonist to practice archery, which shoots arrows through compat's seeded random", PracticeArcheryAsync),
+            new("MT01", "Client toggles the shooting range's repairing; the field and its home-area cell agree", ToggleRepairingAsync),
+            new("MT02", "Client turns off the shooting range's auto-rearm", ToggleAutoRearmAsync),
+            // The ticket's MT03 covers practice shooting and the archery random patch; they are two cases here.
+            new("MT03a", "Client orders a drafted colonist to practice shooting from the right-click menu", PracticeShootingAsync),
+            new("MT03b", "Client orders a drafted colonist to practice archery, which shoots arrows through compat's seeded random", PracticeArcheryAsync),
         ];
     }
 
