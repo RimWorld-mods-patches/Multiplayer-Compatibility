@@ -57,13 +57,13 @@ internal sealed class MiscTrainingSuite : CompatSuite
         ];
     }
 
-    private readonly HashSet<string> fixtures = [];
+    private readonly HashSet<string> _fixtures = [];
 
     // Each case sets up what it needs, so a case that fails does not take the next ones with it. A fixture counts as
     // set up once its last step succeeded; a half-made one is not retried, and the cases needing it fail on it.
     private async Task FixtureAsync(string name, Func<Task> setUp)
     {
-        if (!fixtures.Add(name))
+        if (!_fixtures.Add(name))
         {
             return;
         }
