@@ -167,7 +167,10 @@ internal sealed class SpoilingFirstSuite : CompatSuite
             await Spawn((station, bench));
         }
 
-        await host.RequestAsync("spawn worker", "spawned", new JsonObject { ["name"] = worker, ["near"] = station, ["work"] = "Cooking" }, ct);
+        await host.RequestAsync("colonist", "spawned", new JsonObject
+        {
+            ["name"] = worker, ["near"] = station, ["work"] = new JsonArray("Cooking"), ["only"] = true, ["joy"] = 1,
+        }, ct);
         await spawn("near " + n, station, 2, 0f);
         await spawn("far " + n, station, 10, 0.5f);
         await host.RequestAsync("add bill", "bill_added", new JsonObject { ["on"] = station, ["recipe"] = recipe, ["pawn"] = worker, ["only"] = ingredient }, ct);

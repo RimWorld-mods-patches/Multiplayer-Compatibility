@@ -16,53 +16,9 @@ public static partial class Actions
 {
     private static void RegisterBillFixtures()
     {
-        Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnWorker));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnRotting));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(AddBill));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(DestroyNamed));
-    }
-
-    /// <summary>
-    /// Spawns "name", a new player colonist able to do "work" (a work type, such as Cooking) and doing nothing else,
-    /// rested and fed, on a free cell near the named thing "near".
-    /// </summary>
-    [DebugAction(Category, "Live: spawn worker", allowedGameStates = AllowedGameStates.PlayingOnMap)]
-    public static void SpawnWorkerRequest()
-    {
-        var request = Request();
-        var work = DefDatabase<WorkTypeDef>.GetNamedSilentFail(Str(request, "work") ?? "");
-        Require(work != null, $"Unknown work type {Str(request, "work")}");
-        SpawnWorker(Str(request, "name"), Str(request, "near"), work.defName);
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void SpawnWorker(string name, string near, string workName)
-    {
-        RequireSynchronized("Spawning must be synchronized");
-        Require((name != null) && !Named.ids.ContainsKey(name), $"{name} already exists");
-        var center = NamedThing(near);
-        Require(center is { Spawned: true }, $"{near} is not spawned");
-        var work = DefDatabase<WorkTypeDef>.GetNamed(workName);
-        var pawn = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
-            canGeneratePawnRelations: false, validatorPostGear: p => !p.WorkTypeIsDisabled(work)));
-        pawn.workSettings.EnableAndInitialize();
-        foreach (var type in DefDatabase<WorkTypeDef>.AllDefs)
-        {
-            pawn.workSettings.SetPriority(type, 0);
-        }
-
-        pawn.workSettings.SetPriority(work, 1);
-        pawn.needs.rest.CurLevel = 1f;
-        pawn.needs.food.CurLevel = 1f;
-        if (pawn.needs.joy != null)
-        {
-            pawn.needs.joy.CurLevel = 1f;
-        }
-
-        var cell = FreeCellAt(center, 1, 6);
-        GenSpawn.Spawn(pawn, cell, center.Map);
-        Named.ids[name] = pawn.thingIDNumber;
-        Emit("spawned", new { name, id = pawn.thingIDNumber, def = pawn.def.defName, downed = pawn.Downed });
     }
 
     /// <summary>

@@ -20,46 +20,6 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(PlaceBlueprintNamed));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(PickUpAndDeliver));
         RegisterFixtures();
-        Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnShooter));
-    }
-
-    /// <summary>
-    /// Spawns "name", a new player colonist who can do violence and holds a revolver, on a free cell near the named
-    /// thing "near", rested, fed and wanting recreation. For a case that needs a shooter whatever colonists the game
-    /// generated: a quicktest colony may have none who can do violence.
-    /// </summary>
-    [DebugAction(Category, "Live: spawn shooter", allowedGameStates = AllowedGameStates.PlayingOnMap)]
-    public static void SpawnShooterRequest()
-    {
-        var request = Request();
-        SpawnShooter(Str(request, "name"), Str(request, "near"));
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void SpawnShooter(string name, string near)
-    {
-        RequireSynchronized("Spawning must be synchronized");
-        Require((name != null) && !Named.ids.ContainsKey(name), $"{name} already exists");
-        var center = NamedThing(near);
-        Require(center is { Spawned: true }, $"{near} is not spawned");
-        var map = center.Map;
-        var pawn = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
-            canGeneratePawnRelations: false, mustBeCapableOfViolence: true,
-            validatorPostGear: p => !p.skills.GetSkill(SkillDefOf.Shooting).TotallyDisabled));
-        pawn.equipment.DestroyAllEquipment();
-        pawn.equipment.AddEquipment((ThingWithComps)ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed("Gun_Revolver")));
-        // Training refuses a tired or hungry pawn, and recreation ends a practice job once recreation is full.
-        pawn.needs.rest.CurLevel = 1f;
-        pawn.needs.food.CurLevel = 1f;
-        pawn.needs.joy.CurLevel = 0.3f;
-        var cell = GenRadial.RadialCellsAround(center.Position, 10, false)
-            .Where(c => c.InBounds(map) && c.Standable(map) && !c.Fogged(map) && (c.GetFirstPawn(map) == null))
-            .DefaultIfEmpty(IntVec3.Invalid)
-            .First();
-        Require(cell.IsValid, $"No free cell near {near} for {name}");
-        GenSpawn.Spawn(pawn, cell, map);
-        Named.ids[name] = pawn.thingIDNumber;
-        Emit("spawned", new { name, id = pawn.thingIDNumber, def = pawn.def.defName, downed = pawn.Downed });
     }
 
     static partial void RegisterFixtures();
