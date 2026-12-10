@@ -40,6 +40,8 @@ internal static partial class Suites
         SmartMedicineSuite.Definition,
         NiceHealthTabSuite.Definition,
         BuildFromInventorySuite.Definition,
+        // Simulation settings, synced at the join and changed mid-game.
+        ModSettingsSuite.Definition,
         // A player's whole mod list rather than one mod.
         DefaultModsSuite.Definition,
     ]);
