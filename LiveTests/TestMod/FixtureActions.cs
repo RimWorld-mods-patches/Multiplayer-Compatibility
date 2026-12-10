@@ -184,7 +184,7 @@ public static partial class Actions
         var key = Str(request, "option_key");
         // Mods capitalize labels whose translation starts in lower case, such as the medical care categories.
         var option = options.FirstOrDefault(o => LabelMatches(key, o.Label) || (o.Label == key.Translate().CapitalizeFirst().ToString()));
-        Require(option?.action != null && !option.Disabled, $"{method.Name} offers no option with key {key}; it offers: "
+        Require((option?.action != null) && !option.Disabled, $"{method.Name} offers no option with key {key}; it offers: "
             + string.Join(", ", options.Select(o => $"\"{o.Label}\"")));
         option.Chosen(colonistOrdering: false, null);
         Emit("hediff_option", new { pawn = Str(request, "pawn"), hediff = hediff.def.defName, option = option.Label });
