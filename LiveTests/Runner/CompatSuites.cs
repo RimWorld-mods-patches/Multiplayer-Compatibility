@@ -38,6 +38,7 @@ internal static partial class Suites
         MiscTrainingSuite.Definition,
         UseBedrollsSuite.Definition,
         SmartMedicineSuite.Definition,
+        NiceHealthTabSuite.Definition,
         // A player's whole mod list rather than one mod.
         DefaultModsSuite.Definition,
     ]);
