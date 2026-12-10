@@ -37,6 +37,7 @@ internal static partial class Suites
         // Mods of the player's default list that compat patches, with cases from the December 2026 code audit.
         MiscTrainingSuite.Definition,
         UseBedrollsSuite.Definition,
+        SmartMedicineSuite.Definition,
         // A player's whole mod list rather than one mod.
         DefaultModsSuite.Definition,
     ]);

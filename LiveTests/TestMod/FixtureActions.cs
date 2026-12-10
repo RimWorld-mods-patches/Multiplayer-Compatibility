@@ -24,6 +24,170 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(PutInComponent));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(NameColonist));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(GiveMinified));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnColonist));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(Injure));
+    }
+
+    /// <summary>
+    /// Calls the static "method" of "type" from this peer's interface, as a mod's button or dialog does: "args" are text,
+    /// converted to each parameter's type (see ConvertText), and the overload whose parameters all take them is called.
+    /// In a multiplayer game only a synced method reaches the other peer.
+    /// </summary>
+    [DebugAction(Category, "Live: ui call", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void UiCall()
+    {
+        RequireInterface("Call from the interface, like a player");
+        var request = Request();
+        var type = GenTypes.GetTypeInAnyAssembly(Str(request, "type") ?? "");
+        Require(type != null, $"No type {Str(request, "type")}; is its mod loaded?");
+        var texts = request.GetProperty("args").EnumerateArray().Select(a => a.GetString()).ToArray();
+        var methodName = Str(request, "method");
+        foreach (var method in type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+            .Where(m => (m.Name == methodName) && (m.GetParameters().Length == texts.Length)))
+        {
+            var args = TryConvertAll(texts, method.GetParameters());
+            if (args == null)
+            {
+                continue;
+            }
+
+            method.Invoke(null, args);
+            Emit("ui_called", new { type = type.FullName, method = methodName, args = texts });
+            return;
+        }
+
+        throw new InvalidOperationException($"No static {type.Name}.{methodName} takes ({string.Join(", ", texts)})");
+    }
+
+    // Null when a text does not convert to its parameter, such as a def name for a Thing.
+    private static object[] TryConvertAll(string[] texts, ParameterInfo[] parameters)
+    {
+        var args = new object[texts.Length];
+        for (var i = 0; i < texts.Length; i++)
+        {
+            var type = parameters[i].ParameterType;
+            if (typeof(Thing).IsAssignableFrom(type))
+            {
+                var thing = Named.ids.ContainsKey(texts[i]) ? NamedThing(texts[i]) : null;
+                if (!type.IsInstanceOfType(thing))
+                {
+                    return null;
+                }
+
+                args[i] = thing;
+                continue;
+            }
+
+            if (typeof(Def).IsAssignableFrom(type) && (GenDefDatabase.GetDefSilentFail(type, texts[i]) == null))
+            {
+                return null;
+            }
+
+            try
+            {
+                args[i] = ConvertText(texts[i], type);
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
+        }
+
+        return args;
+    }
+
+    /// <summary>
+    /// Spawns "name", a new player colonist who can do the work type "work", rested and fed, on a free cell near the
+    /// named thing "near", on every peer. For a case that needs a colonist with a skill whatever colonists the game
+    /// generated.
+    /// </summary>
+    [DebugAction(Category, "Live: spawn colonist", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void SpawnColonistRequest()
+    {
+        var request = Request();
+        Require(DefDatabase<WorkTypeDef>.GetNamedSilentFail(Str(request, "work") ?? "") != null, $"Unknown work type {Str(request, "work")}");
+        SpawnColonist(Str(request, "name"), Str(request, "near"), Str(request, "work"));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void SpawnColonist(string name, string near, string work)
+    {
+        RequireSynchronized("Spawning must be synchronized");
+        Require((name != null) && !Named.ids.ContainsKey(name), $"{name} already exists");
+        var center = NamedThing(near);
+        Require(center is { Spawned: true }, $"{near} is not spawned");
+        var map = center.Map;
+        var workType = DefDatabase<WorkTypeDef>.GetNamed(work);
+        var pawn = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
+            canGeneratePawnRelations: false, validatorPostGear: p => !p.WorkTypeIsDisabled(workType)));
+        pawn.needs.rest.CurLevel = 1f;
+        pawn.needs.food.CurLevel = 1f;
+        var cell = GenRadial.RadialCellsAround(center.Position, 10, false)
+            .Where(c => c.InBounds(map) && c.Standable(map) && !c.Fogged(map) && (c.GetFirstPawn(map) == null))
+            .DefaultIfEmpty(IntVec3.Invalid)
+            .First();
+        Require(cell.IsValid, $"No free cell near {near} for {name}");
+        GenSpawn.Spawn(pawn, cell, map);
+        Named.ids[name] = pawn.thingIDNumber;
+        Emit("spawned", new { name, id = pawn.thingIDNumber, def = pawn.def.defName, downed = pawn.Downed });
+    }
+
+    /// <summary>
+    /// Gives the named pawn "pawn" a fresh, untended injury of "hediff" (such as Cut) and "severity" on its torso, on
+    /// every peer; with "downed", also anesthetic, so a doctor tends it where it lies.
+    /// </summary>
+    [DebugAction(Category, "Live: injure", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void InjureRequest()
+    {
+        var request = Request();
+        Require(DefDatabase<HediffDef>.GetNamedSilentFail(Str(request, "hediff") ?? "") != null, $"Unknown hediff {Str(request, "hediff")}");
+        Injure(Str(request, "pawn"), Str(request, "hediff"), request.GetProperty("severity").GetSingle(), Flag(request, "downed"));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Injure(string name, string hediffName, float severity, bool downed)
+    {
+        RequireSynchronized("Injuring must be synchronized");
+        var pawn = NamedThing(name) as Pawn;
+        Require(pawn?.health != null, $"{name} is not a pawn with health");
+        var torso = pawn.health.hediffSet.GetNotMissingParts().FirstOrDefault(p => p.def == BodyPartDefOf.Torso);
+        var hediff = HediffMaker.MakeHediff(DefDatabase<HediffDef>.GetNamed(hediffName), pawn, torso);
+        hediff.Severity = severity;
+        pawn.health.AddHediff(hediff, torso);
+        if (downed)
+        {
+            pawn.health.AddHediff(HediffDefOf.Anesthetic);
+        }
+
+        Emit("injured", new { pawn = name, hediff = hediffName, load_id = hediff.loadID, tendable = hediff.TendableNow() });
+    }
+
+    /// <summary>
+    /// Chooses an option of a mod's menu for the named pawn "pawn"'s first tendable hediff, from this peer's interface:
+    /// "type" and "method", a static method taking the hediff and returning the menu's options, as the health tab
+    /// builds them; "option_key" the label key of the option.
+    /// </summary>
+    [DebugAction(Category, "Live: hediff option", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void HediffOption()
+    {
+        RequireInterface("Choose from the interface, like a player");
+        var request = Request();
+        var pawn = NamedThing(Str(request, "pawn")) as Pawn;
+        Require(pawn?.health != null, $"{Str(request, "pawn")} is not a pawn with health");
+        var hediff = pawn.health.hediffSet.hediffs.FirstOrDefault(h => h.TendableNow());
+        Require(hediff != null, $"{Str(request, "pawn")} has no tendable hediff");
+        var type = GenTypes.GetTypeInAnyAssembly(Str(request, "type") ?? "");
+        Require(type != null, $"No type {Str(request, "type")}; is its mod loaded?");
+        var method = AccessTools.Method(type, Str(request, "method"), [typeof(Hediff)]);
+        Require(method != null, $"No {type.Name}.{Str(request, "method")} taking a hediff");
+        var options = ((System.Collections.Generic.IEnumerable<FloatMenuOption>)method.Invoke(null, [hediff])).ToList();
+        var key = Str(request, "option_key");
+        // Mods capitalize labels whose translation starts in lower case, such as the medical care categories.
+        var option = options.FirstOrDefault(o => LabelMatches(key, o.Label) || (o.Label == key.Translate().CapitalizeFirst().ToString()));
+        Require(option?.action != null && !option.Disabled, $"{method.Name} offers no option with key {key}; it offers: "
+            + string.Join(", ", options.Select(o => $"\"{o.Label}\"")));
+        option.Chosen(colonistOrdering: false, null);
+        Emit("hediff_option", new { pawn = Str(request, "pawn"), hediff = hediff.def.defName, option = option.Label });
     }
 
     /// <summary>Sets "path" of the named "thing" to "value" on every peer; see ConvertText for values.</summary>
