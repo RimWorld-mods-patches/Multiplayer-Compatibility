@@ -137,7 +137,7 @@ internal sealed class SpoilingFirstSuite : CompatSuite
         var station = "station " + n;
         var worker = "worker " + n;
         await host.InvokeAsync("pause", ct);
-        await ClearEarlierKitchensAsync(n);
+        await ClearEarlierKitchensAsync(n, ingredient);
         if (bench == "ElectricStove")
         {
             // A stove spawned while paused gets power once the game runs; unpowered, it offers its cook no job.
@@ -160,17 +160,18 @@ internal sealed class SpoilingFirstSuite : CompatSuite
     }
 
     // Removes what is left of the earlier cases' fixtures, so this case's worker finds none of their food or corpses
-    // and no earlier worker takes this case's. Done when a case starts rather than when it ends, so a failed case's
-    // fixtures go once the session is whole again.
-    private async Task ClearEarlierKitchensAsync(int n)
+    // and no earlier worker takes this case's. Every item of the case's ingredient goes too, named or not: a worker
+    // that takes part of a stack leaves the rest behind as a new, unnamed stack. Done when a case starts rather than
+    // when it ends, so a failed case's fixtures go once the session is whole again.
+    private async Task ClearEarlierKitchensAsync(int n, string ingredient)
     {
         var names = Enumerable.Range(1, n - 1)
             .SelectMany(i => new[] { "station ", "worker ", "near ", "far ", "sooner " }.Select(p => (JsonNode)(p + i)))
             .ToArray();
-        if (names.Length > 0)
+        await host.RequestAsync("destroy", "destroyed", new JsonObject
         {
-            await host.RequestAsync("destroy", "destroyed", new JsonObject { ["names"] = new JsonArray(names), ["if_present"] = true }, ct);
-        }
+            ["names"] = new JsonArray(names), ["if_present"] = true, ["defs"] = new JsonArray(ingredient),
+        }, ct);
     }
 
     private async Task<JsonObject> SpawnRottingAsync(string name, string near, int distance, float rot, string? def = null,
