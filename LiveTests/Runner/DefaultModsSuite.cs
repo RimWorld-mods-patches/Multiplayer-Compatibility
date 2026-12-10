@@ -118,7 +118,7 @@ internal sealed class DefaultModsSuite : CompatSuite
     {
         return
         [
-            new("The colony runs an in-game hour on both peers", async () =>
+            new("DM01", "The colony runs an in-game hour on both peers", async () =>
             {
                 var start = (int)(await WaitInspect())[0]["tick"]!;
                 var running = await RunUntil(i => (int)i["tick"]! >= (start + RunTicks), timeoutSeconds: 180);

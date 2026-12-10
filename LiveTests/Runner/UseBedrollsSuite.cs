@@ -57,10 +57,10 @@ internal sealed class UseBedrollsSuite : CompatSuite
     {
         return
         [
-            new("Client presses 'pick back up bed' on a drafted colonist with a placed bedroll", PickBackUpAsync),
-            new("Client cancels a travelling colonist's claim from the bed's owner card", CancelHomeBedAsync),
-            new("Client cancels 'carried by' on a placed bedroll's owner card", CancelCarriedByAsync),
-            new("An exhausted colonist places the bedroll it carries, sleeps, and takes it back", PlaceAndTakeBackAsync),
+            new("UB01", "Client presses 'pick back up bed' on a drafted colonist with a placed bedroll", PickBackUpAsync),
+            new("UB02", "Client cancels a travelling colonist's claim from the bed's owner card", CancelHomeBedAsync),
+            new("UB03", "Client cancels 'carried by' on a placed bedroll's owner card", CancelCarriedByAsync),
+            new("UB04", "An exhausted colonist places the bedroll it carries, sleeps, and takes it back", PlaceAndTakeBackAsync),
         ];
     }
 
