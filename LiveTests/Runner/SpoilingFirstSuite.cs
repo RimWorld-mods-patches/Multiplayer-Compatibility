@@ -59,17 +59,17 @@ internal sealed class SpoilingFirstSuite : CompatSuite
     // The host's cache is warm when the client leaves; a corpse that rots sooner is spawned while the client is away.
     private Task<JsonNode> ButcherAfterWarmJoinAsync()
     {
-        return AfterWarmJoinAsync("1", "ButcherSpot", "ButcherCorpseFlesh", "Corpse_Hare", (name, near, distance, rot) =>
+        return AfterWarmJoinAsync(1, "ButcherSpot", "ButcherCorpseFlesh", "Corpse_Hare", (name, near, distance, rot) =>
             SpawnRottingAsync(name, near, distance, rot, kind: "Hare"));
     }
 
     private Task<JsonNode> CookAfterWarmJoinAsync()
     {
-        return AfterWarmJoinAsync("2", "ElectricStove", "CookMealSimple", Potatoes, (name, near, distance, rot) =>
+        return AfterWarmJoinAsync(2, "ElectricStove", "CookMealSimple", Potatoes, (name, near, distance, rot) =>
             SpawnRottingAsync(name, near, distance, rot, def: Potatoes));
     }
 
-    private async Task<JsonNode> AfterWarmJoinAsync(string n, string bench, string recipe, string ingredient,
+    private async Task<JsonNode> AfterWarmJoinAsync(int n, string bench, string recipe, string ingredient,
         Func<string, string, int, float, Task<JsonObject>> spawn)
     {
         var (worker, station) = await KitchenAsync(n, bench, recipe, ingredient, spawn);
@@ -92,7 +92,7 @@ internal sealed class SpoilingFirstSuite : CompatSuite
     // Food that rots sooner then appears; within the cache's 600 ticks the client's cook keeps the cached pick.
     private async Task<JsonNode> CookAfterRightClickAsync()
     {
-        var (cook, stove) = await KitchenAsync("3", "ElectricStove", "CookMealSimple", Potatoes,
+        var (cook, stove) = await KitchenAsync(3, "ElectricStove", "CookMealSimple", Potatoes,
             (name, near, distance, rot) => SpawnRottingAsync(name, near, distance, rot, def: Potatoes));
         await Select(client, cook);
         var menu = await OpenRightClickMenu(client, stove);
@@ -112,7 +112,7 @@ internal sealed class SpoilingFirstSuite : CompatSuite
     // search within 600 ticks gets the destroyed stack back from the cache.
     private async Task<JsonNode> CookAfterDestroyAsync()
     {
-        var (cook, stove) = await KitchenAsync("4", "ElectricStove", "CookMealSimple", Potatoes,
+        var (cook, stove) = await KitchenAsync(4, "ElectricStove", "CookMealSimple", Potatoes,
             (name, near, distance, rot) => SpawnRottingAsync(name, near, distance, rot, def: Potatoes));
         var state = Jobs(cook);
         var first = Pick(await RunUntilStateAsync(state, r => Pick(r, cook, stove) != null, WorkSeconds), cook, stove);
@@ -131,7 +131,7 @@ internal sealed class SpoilingFirstSuite : CompatSuite
 
     // A workbench with a bill only a new cooking colonist does, taking only the case's own ingredient, near food or a corpse that keeps fresh and far from one
     // that rots sooner: the mods pick the far one, where the game alone picks the nearest. The game stays paused.
-    private async Task<(string Worker, string Station)> KitchenAsync(string n, string bench, string recipe, string ingredient,
+    private async Task<(string Worker, string Station)> KitchenAsync(int n, string bench, string recipe, string ingredient,
         Func<string, string, int, float, Task<JsonObject>> spawn)
     {
         var station = "station " + n;
@@ -162,9 +162,9 @@ internal sealed class SpoilingFirstSuite : CompatSuite
     // Removes what is left of the earlier cases' fixtures, so this case's worker finds none of their food or corpses
     // and no earlier worker takes this case's. Done when a case starts rather than when it ends, so a failed case's
     // fixtures go once the session is whole again.
-    private async Task ClearEarlierKitchensAsync(string n)
+    private async Task ClearEarlierKitchensAsync(int n)
     {
-        var names = Enumerable.Range(1, int.Parse(n, System.Globalization.CultureInfo.InvariantCulture) - 1)
+        var names = Enumerable.Range(1, n - 1)
             .SelectMany(i => new[] { "station ", "worker ", "near ", "far ", "sooner " }.Select(p => (JsonNode)(p + i)))
             .ToArray();
         if (names.Length > 0)

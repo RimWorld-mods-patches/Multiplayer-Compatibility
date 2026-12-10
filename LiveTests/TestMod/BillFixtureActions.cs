@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using LudeonTK;
@@ -176,7 +177,7 @@ public static partial class Actions
     public static void DestroyNamed(string[] names, bool ifPresent)
     {
         RequireSynchronized("Destroying must be synchronized");
-        var destroyed = new System.Collections.Generic.List<string>();
+        var destroyed = new List<string>();
         foreach (var name in names)
         {
             var thing = Named.ids.TryGetValue(name, out var id) ? ById(id) : null;
