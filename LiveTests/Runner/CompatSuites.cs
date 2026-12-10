@@ -36,6 +36,7 @@ internal static partial class Suites
             new("merthsoft.designatorshapes", "Designator Shapes", "https://github.com/merthsoft/designator-shapes")),
         // Mods of the player's default list that compat patches, with cases from the December 2026 code audit.
         MiscTrainingSuite.Definition,
+        UseBedrollsSuite.Definition,
         // A player's whole mod list rather than one mod.
         DefaultModsSuite.Definition,
     ]);

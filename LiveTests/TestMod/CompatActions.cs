@@ -15,6 +15,7 @@ public static partial class Actions
     {
         Sync.RegisterSyncMethod(typeof(Actions), nameof(GiveNamed));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(ClearAround));
+        RegisterFixtures();
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnShooter));
     }
 
@@ -56,6 +57,8 @@ public static partial class Actions
         Named.ids[name] = pawn.thingIDNumber;
         Emit("spawned", new { name, id = pawn.thingIDNumber, def = pawn.def.defName, downed = pawn.Downed });
     }
+
+    static partial void RegisterFixtures();
 
     /// <summary>
     /// Clears the square of "radius" cells around the named thing "around" on every peer: rock, plants and other
