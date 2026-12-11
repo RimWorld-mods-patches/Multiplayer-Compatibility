@@ -107,18 +107,21 @@ public static partial class Actions
         Emit("cleared", new { around, radius, cleared });
     }
 
-    /// <summary>Puts "count" of item "def" into the inventory of the named pawn "to", on every peer.</summary>
+    /// <summary>
+    /// Puts "count" of item "def" into the inventory of the named pawn "to", on every peer; with "name", names the
+    /// inventory's stack of that def.
+    /// </summary>
     [DebugAction(Category, "Live: give", allowedGameStates = AllowedGameStates.PlayingOnMap)]
     public static void GiveRequest()
     {
         var request = Request();
         var def = DefDatabase<ThingDef>.GetNamedSilentFail(Str(request, "def") ?? "");
         Require(def != null, $"Unknown def {Str(request, "def")}");
-        GiveNamed(Str(request, "to"), def.defName, request.GetProperty("count").GetInt32());
+        GiveNamed(Str(request, "to"), def.defName, request.GetProperty("count").GetInt32(), Str(request, "name"));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void GiveNamed(string to, string defName, int count)
+    public static void GiveNamed(string to, string defName, int count, string name)
     {
         RequireSynchronized("Giving must be synchronized");
         var pawn = NamedThing(to) as Pawn;
@@ -133,6 +136,13 @@ public static partial class Actions
             Require(pawn.inventory.innerContainer.TryAdd(stack), $"{to} could not take {defName}");
         }
 
-        Emit("given", new { to, def = defName, count, mass = MassUtility.GearAndInventoryMass(pawn), capacity = MassUtility.Capacity(pawn) });
+        // A stack added to one already held merges into it, so the name goes to the stack the inventory keeps.
+        if (name != null)
+        {
+            Require(!Named.ids.ContainsKey(name), $"{name} already exists");
+            Named.ids[name] = pawn.inventory.innerContainer.First(t => t.def == def).thingIDNumber;
+        }
+
+        Emit("given", new { to, def = defName, count, name, mass = MassUtility.GearAndInventoryMass(pawn), capacity = MassUtility.Capacity(pawn) });
     }
 }

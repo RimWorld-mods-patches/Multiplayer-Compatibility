@@ -90,11 +90,20 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         }
     }
 
-    /// <summary>Rejoins the client, which reloads the host's game, so the next case starts from one state.</summary>
+    /// <summary>
+    /// Rejoins the client, which loads the host's game, so the next case starts from one state. A rejoin loads the last
+    /// join point and replays the commands since it, and a command the client sent while the peers differed need not
+    /// replay the way it ran. Smart Medicine's tend-spot cancel destroys the spot on the client alone, and the synced
+    /// call inside that destroy names a thing the client no longer has; replaying it after a rejoin desynced the client.
+    /// So the host writes a join point of its current game first, and the client rejoins with no commands to replay.
+    /// </summary>
     private async Task ResyncAsync()
     {
-        Console.WriteLine("Rejoining the client, so the next case starts from the host's game...");
+        Console.WriteLine("Rejoining the client from a new join point, so the next case starts from the host's game...");
         await host.InvokeAsync("pause", ct);
+        await Both(p => p.EventAsync("arm reload", "reload_armed", ct));
+        await host.InvokeAsync("save reload", ct);
+        await WaitPair(p => p.All(v => (bool?)v["reload_reconstructed"] == true), 90);
         await client.EventAsync("rejoin", "rejoin_requested", ct);
         await WaitPair(p => (bool?)p[1]["rejoin_reconstructed"] == true, 180);
     }
