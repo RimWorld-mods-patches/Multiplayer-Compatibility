@@ -16,7 +16,8 @@ public static partial class Actions
     /// <summary>
     /// Reads "reads", a list of {"thing": name, "path": dotted path}, from this peer. Each segment is a field or a
     /// property; "skill:Shooting" is the pawn's skill record of that def, "carried:MedicineHerbal" how many of that def
-    /// its inventory holds, "tended" how many of its hediffs are tended. A missing segment fails the action with it.
+    /// its inventory holds, "tended" how many of its hediffs are tended, "room" the room a thing stands in. A missing
+    /// segment fails the action with it.
     /// For example {"reads": [{"thing": "range", "path": "repairingDisabled"}, {"thing": "shooter", "path": "drafter.Drafted"}]}.
     /// </summary>
     [DebugAction(Category, "Live: read", allowedGameStates = AllowedGameStates.PlayingOnMap)]
@@ -52,6 +53,14 @@ public static partial class Actions
                 var pawn = current as Pawn;
                 Require(pawn?.inventory != null, $"{segment} needs a pawn with an inventory");
                 current = pawn.inventory.innerContainer.TotalStackCountOfDef(DefDatabase<ThingDef>.GetNamed(segment.Substring(8)));
+                continue;
+            }
+
+            if (segment == "room")
+            {
+                var thing = current as Thing;
+                Require(thing is { Spawned: true }, $"{segment} needs a spawned thing");
+                current = thing.GetRoom();
                 continue;
             }
 
