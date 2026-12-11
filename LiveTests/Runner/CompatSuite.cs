@@ -218,6 +218,29 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
             ["target"] = "window", ["window"] = window, ["on"] = "window", ["field"] = field, ["value"] = value,
         });
 
+    /// <summary>
+    /// Opens an inspect tab of a named thing on one peer, as a player does, and while "draw" (Type:Method, a method the
+    /// tab calls as it draws, such as one row) runs, calls "invoke" (a static Type:Method taking the thing), as the
+    /// row's button does when clicked.
+    /// </summary>
+    protected Task<JsonObject> GuiTabInvokeAsync(Peer peer, string thing, string tab, string draw, string invoke)
+    {
+        return Gui(peer, new JsonObject
+        {
+            ["target"] = "tab", ["thing"] = thing, ["tab"] = tab, ["draw"] = draw, ["invoke"] = invoke,
+            ["args"] = new JsonArray(thing),
+        });
+    }
+
+    /// <summary>As GuiTabInvokeAsync, but sets a field of the thing by path while the row draws, as a widget that writes it does.</summary>
+    protected Task<JsonObject> GuiTabFieldAsync(Peer peer, string thing, string tab, string draw, string field, JsonNode value)
+    {
+        return Gui(peer, new JsonObject
+        {
+            ["target"] = "tab", ["thing"] = thing, ["tab"] = tab, ["draw"] = draw, ["on"] = "thing", ["field"] = field, ["value"] = value,
+        });
+    }
+
     private async Task<JsonObject> Gui(Peer peer, JsonObject request)
     {
         try
