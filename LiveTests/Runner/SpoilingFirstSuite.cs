@@ -109,16 +109,23 @@ internal sealed class SpoilingFirstSuite : CompatSuite
     }
 
     // The cook picks the food that rots first and starts the bill; the food is destroyed, so the job ends, and the next
-    // search within 600 ticks gets the destroyed stack back from the cache.
+    // search within 600 ticks gets the destroyed stack back from the cache. Whatever the cook already carries goes too:
+    // by the time the runner pauses it may have picked up part of the stack, and would otherwise cook that part without a
+    // new search. So the next pick always comes from a search, and only "near 4" is left for a fresh one to find.
     private async Task<JsonNode> CookAfterDestroyAsync()
     {
         var (cook, stove) = await KitchenAsync(4, "ElectricStove", "CookMealSimple", Potatoes,
             (name, near, distance, rot) => SpawnRottingAsync(name, near, distance, rot, def: Potatoes));
         var state = Jobs(cook);
-        var first = Pick(await RunUntilStateAsync(state, r => Pick(r, cook, stove) != null, WorkSeconds), cook, stove);
+        var picked = await RunUntilStateAsync(state, r => Pick(r, cook, stove) != null, WorkSeconds);
+        // "far 4" rots first, so the mod picks it; once the cook carries part of it, the job names that part instead.
+        var first = Pick(picked, cook, stove);
         var offsets = Peers.ToDictionary(p => p, p => LogLength(p));
-        await host.RequestAsync("destroy", "destroyed", new JsonObject { ["names"] = new JsonArray(first) }, ct);
-        var next = await RunUntilStateAsync(state, r => Pick(r, cook, stove) is { } p && p != first, WorkSeconds);
+        var destroyed = await host.RequestAsync("destroy", "destroyed", new JsonObject
+        {
+            ["names"] = new JsonArray("far 4"), ["carried_by"] = new JsonArray(cook),
+        }, ct);
+        var next = await RunUntilStateAsync(state, r => Pick(r, cook, stove) is { } p && p != "far 4" && p != first, WorkSeconds);
         var after = await WaitPeersAsync(state, []);
         var errors = Peers.SelectMany(p => NewErrors(p, offsets[p]).Select(e => $"[{p.Role}] {e}")).ToList();
         if (errors.Count > 0)
@@ -126,7 +133,16 @@ internal sealed class SpoilingFirstSuite : CompatSuite
             throw new CaseFailure($"{errors.Count} error(s) after the cached food was destroyed: " + string.Join(" | ", errors.Take(3)));
         }
 
-        return new JsonObject { ["destroyed"] = first, ["next"] = Pick(next, cook, stove), ["after"] = Arr(after) };
+        var nextPick = Pick(next, cook, stove);
+        if (nextPick != "near 4")
+        {
+            throw new CaseFailure($"After far 4 was destroyed the cook picked {nextPick}, not the only food left, near 4");
+        }
+
+        return new JsonObject
+        {
+            ["picked"] = Job(picked, cook), ["destroyed"] = destroyed.DeepClone(), ["next"] = nextPick, ["after"] = Arr(after),
+        };
     }
 
     // A workbench with a bill only a new cooking colonist does, taking only the case's own ingredient, near food or a corpse that keeps fresh and far from one
@@ -202,6 +218,12 @@ internal sealed class SpoilingFirstSuite : CompatSuite
 
         var queued = (job?["queue_b"] as JsonArray)?.FirstOrDefault();
         return (string?)queued ?? (string?)(job?["targets"] as JsonArray)?.ElementAtOrDefault(1);
+    }
+
+    // The worker's job in a state report, for the evidence: its def, targets and queue.
+    private static JsonNode? Job(JsonObject report, string worker)
+    {
+        return ((report["state"] ?? report)["jobs"]?[worker])?.DeepClone();
     }
 
     private static long LogLength(Peer peer)

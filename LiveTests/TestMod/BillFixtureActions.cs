@@ -164,7 +164,9 @@ public static partial class Actions
     /// <summary>
     /// Destroys the named things "names" on every peer. With "if_present" a name already destroyed, or used up, is
     /// skipped, for a case that removes what is left of its fixtures. "defs" also destroys every item of those defs lying
-    /// on the map, named or not, such as the part of a stack a worker split off and left behind.
+    /// on the map, named or not, such as the part of a stack a worker split off and left behind. "carried_by" also
+    /// destroys what each of those named pawns carries in its hands, such as the part of a stack it split off and picked
+    /// up, which ends the job it was carrying it for.
     /// </summary>
     [DebugAction(Category, "Live: destroy", allowedGameStates = AllowedGameStates.PlayingOnMap)]
     public static void DestroyRequest()
@@ -174,16 +176,19 @@ public static partial class Actions
         var defs = request.TryGetProperty("defs", out var list)
             ? list.EnumerateArray().Select(d => d.GetString()).ToArray()
             : new string[0];
+        var carriers = request.TryGetProperty("carried_by", out var pawns)
+            ? pawns.EnumerateArray().Select(n => n.GetString()).ToArray()
+            : new string[0];
         foreach (var def in defs)
         {
             Require(DefDatabase<ThingDef>.GetNamedSilentFail(def ?? "") != null, $"Unknown def {def}; is its mod loaded?");
         }
 
-        DestroyNamed(names, Flag(request, "if_present"), defs);
+        DestroyNamed(names, Flag(request, "if_present"), defs, carriers);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void DestroyNamed(string[] names, bool ifPresent, string[] defs)
+    public static void DestroyNamed(string[] names, bool ifPresent, string[] defs, string[] carriers)
     {
         RequireSynchronized("Destroying must be synchronized");
         var destroyed = new List<string>();
@@ -206,7 +211,17 @@ public static partial class Actions
             item.Destroy();
         }
 
-        Emit("destroyed", new { names, destroyed, defs, items = items.Select(t => t.ThingID).ToArray() });
+        var carried = new Dictionary<string, string>();
+        foreach (var name in carriers)
+        {
+            var pawn = NamedThing(name) as Pawn;
+            Require(pawn?.carryTracker != null, $"{name} is not a pawn that carries things");
+            var thing = pawn.carryTracker.CarriedThing;
+            carried[name] = thing == null ? null : $"{thing.ThingID} x{thing.stackCount}";
+            thing?.Destroy();
+        }
+
+        Emit("destroyed", new { names, destroyed, defs, items = items.Select(t => t.ThingID).ToArray(), carried });
     }
 
     // The first standable, unfogged, reachable cell without an item, building or pawn whose distance from the thing is
