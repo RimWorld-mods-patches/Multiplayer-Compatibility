@@ -26,6 +26,7 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(GiveMinified));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnColonist));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(Injure));
+        RegisterBillFixtures();
     }
 
     /// <summary>

@@ -81,13 +81,17 @@ internal sealed class MiscTrainingSuite : CompatSuite
         });
     }
 
-    // A new colonist, so the case does not depend on the generated colony having one who can do violence.
+    // A new colonist, so the case does not depend on the generated colony having one who can do violence. Training
+    // refuses a tired or hungry pawn, and recreation ends a practice job once recreation is full.
     private Task ShooterAsync()
     {
         return FixtureAsync(Shooter, async () =>
         {
             await TargetAsync(Range, "ShootingRangeTarget");
-            await host.RequestAsync("spawn shooter", "spawned", new JsonObject { ["name"] = Shooter, ["near"] = Range }, ct);
+            await host.RequestAsync("colonist", "spawned", new JsonObject
+            {
+                ["name"] = Shooter, ["near"] = Range, ["violent"] = true, ["weapon"] = "Gun_Revolver", ["joy"] = 0.3,
+            }, ct);
             await WaitInspect(i => Spawned(i, Shooter));
         });
     }

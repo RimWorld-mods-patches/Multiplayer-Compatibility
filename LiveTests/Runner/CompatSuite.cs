@@ -43,6 +43,12 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
 
     protected abstract IEnumerable<ModCase> ModCases();
 
+    /// <summary>
+    /// Whether the host syncs its mod settings at the join, and how the client answers when its own differ (see
+    /// <see cref="MultiplayerSuite.Connect(ConfigSync)"/>). The join case's evidence holds the comparison.
+    /// </summary>
+    protected virtual ConfigSync JoinConfigs => ConfigSync.Off;
+
     /// <summary>Window types whose open count each peer reports, and the peers must agree on.</summary>
     protected virtual string[] Windows => [];
 
@@ -51,7 +57,8 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
 
     private List<ModCase> AllCases => modCases ??= CheckIds(
     [
-        new($"{Prefix}-join", "Host and direct join", Connect),
+        new($"{Prefix}-join", JoinConfigs == ConfigSync.Off ? "Host and direct join" : $"Host and direct join, config sync: {JoinConfigs}",
+            () => Connect(JoinConfigs)),
         new($"{Prefix}-compat", "Multiplayer Compatibility initializes on both peers", CompatInitialized),
         .. ModCases(),
     ]);
@@ -91,21 +98,16 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     }
 
     /// <summary>
-    /// Rejoins the client, which loads the host's game, so the next case starts from one state. A rejoin loads the last
-    /// join point and replays the commands since it, and a command the client sent while the peers differed need not
-    /// replay the way it ran. Smart Medicine's tend-spot cancel destroys the spot on the client alone, and the synced
-    /// call inside that destroy names a thing the client no longer has; replaying it after a rejoin desynced the client.
-    /// So the host writes a join point of its current game first, and the client rejoins with no commands to replay.
+    /// Warm-joins the client, so the next case starts from a fresh join point, whatever state the failed case left the
+    /// client in. A rejoin would replay every command since the last join point, and a command the client sent while the
+    /// peers differed need not replay the way it ran: Smart Medicine's tend-spot cancel destroys the spot on the client
+    /// alone, and the synced call inside that destroy names a thing the client no longer has. Replaying it desynced the
+    /// client, and so can a client's warm cache (RIMW-61); the warm join replays nothing and starts a new client process.
     /// </summary>
     private async Task ResyncAsync()
     {
-        Console.WriteLine("Rejoining the client from a new join point, so the next case starts from the host's game...");
-        await host.InvokeAsync("pause", ct);
-        await Both(p => p.EventAsync("arm reload", "reload_armed", ct));
-        await host.InvokeAsync("save reload", ct);
-        await WaitPair(p => p.All(v => (bool?)v["reload_reconstructed"] == true), 90);
-        await client.EventAsync("rejoin", "rejoin_requested", ct);
-        await WaitPair(p => (bool?)p[1]["rejoin_reconstructed"] == true, 180);
+        Console.WriteLine("Warm-joining the client, so the next case starts from the host's game...");
+        await ResyncClientAsync();
     }
 
     private Task<JsonNode> CompatInitialized()
