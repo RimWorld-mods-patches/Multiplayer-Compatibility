@@ -20,6 +20,7 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(PlaceBlueprintNamed));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(PickUpAndDeliver));
         RegisterFixtures();
+        RegisterReplaceStuff();
     }
 
     static partial void RegisterFixtures();
