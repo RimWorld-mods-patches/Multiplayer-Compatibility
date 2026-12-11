@@ -10,6 +10,11 @@ namespace Multiplayer.Compat
         public MiscTraining(ModContentPack mod)
         {
             PatchingUtilities.PatchPushPopRand("TrainingFacility.JobDriver_Archery:ShootArrow");
+
+            // Repair toggle (0) and auto-rearm toggle (2); 1 is the auto-rearm button's isActive getter
+            MpCompat.RegisterLambdaMethod("TrainingFacility.Building_ShootingRange", "GetGizmos", 0, 2);
+            // Repair toggle
+            MpCompat.RegisterLambdaMethod("TrainingFacility.Building_MartialArtsTarget", "GetGizmos", 0);
         }
     }
 }

@@ -4,8 +4,7 @@ namespace LiveTests.Runner;
 
 /// <summary>
 /// Misc. Training: the shooting range's repair and auto-rearm buttons, and practice shooting ordered from the
-/// right-click menu. Compat only seeds the archery target's random arrows; the buttons are not synced, so pressing one
-/// on the client changes only the client's game.
+/// right-click menu. Compat syncs both buttons; without that, pressing one on the client changes only the client's game.
 /// </summary>
 internal sealed class MiscTrainingSuite : CompatSuite
 {
