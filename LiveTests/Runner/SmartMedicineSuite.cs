@@ -63,20 +63,17 @@ internal sealed class SmartMedicineSuite : CompatSuite
 
     protected override bool ResyncAfterFailure => true;
 
-    // Runner case IDs start at SM03: SM01 and SM02 are the host/join and compat cases. The ticket's IDs are in brackets.
-    // The tend spot case runs last: in a run where it came before the guard case, the client's rejoin after it desynced
-    // on the guard's first synced fixture, so the guard never ran.
     protected override IEnumerable<ModCase> ModCases()
     {
         return
         [
-            new("[SM01] Client sets a doctor's stock-up count of herbal medicine; the doctor stocks up on both", StockCountAsync),
-            new("[SM02] Client copies one pawn's stock-up settings and pastes them on another", PasteAsync),
-            new("[SM03] Client clears, then stops, a pawn's stock-up", ClearAndStopAsync),
-            new("[SM04] Client sets a wound's care priority from the health tab menu", WoundPriorityAsync),
-            new("[SM05] Client drops a stocked medicine from the gear tab; the stock-up entry goes on both", DropAsync),
-            new("[SM07] A doctor tends a wound with raised care priority; medical care and its rollback stay equal", TendGuardAsync),
-            new("[SM06] Client presses a temporary tend spot's cancel button", CancelTendSpotAsync),
+            new("SM01", "Client sets a doctor's stock-up count of herbal medicine; the doctor stocks up on both", StockCountAsync),
+            new("SM02", "Client copies one pawn's stock-up settings and pastes them on another", PasteAsync),
+            new("SM03", "Client clears, then stops, a pawn's stock-up", ClearAndStopAsync),
+            new("SM04", "Client sets a wound's care priority from the health tab menu", WoundPriorityAsync),
+            new("SM05", "Client drops a stocked medicine from the gear tab; the stock-up entry goes on both", DropAsync),
+            new("SM06", "Client presses a temporary tend spot's cancel button", CancelTendSpotAsync),
+            new("SM07", "A doctor tends a wound with raised care priority; medical care and its rollback stay equal", TendGuardAsync),
         ];
     }
 

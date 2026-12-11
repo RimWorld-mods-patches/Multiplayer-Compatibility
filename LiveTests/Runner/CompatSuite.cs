@@ -4,11 +4,12 @@ using System.Xml.Linq;
 namespace LiveTests.Runner;
 
 /// <summary>
-/// A case of a compatibility suite: its name, what it does, and the DLC it needs. Without one of them active the case is
-/// BLOCKED rather than run, and the run can still pass. A later case that uses what a DLC case set up must name that
-/// DLC too.
+/// A case of a compatibility suite: its ID, its name, what it does, and the DLC it needs. The ID is the suite's prefix
+/// and the case's number in its ticket, such as MT01, so a report names the case as the ticket does. Without one of the
+/// DLC active the case is BLOCKED rather than run, and the run can still pass. A later case that uses what a DLC case
+/// set up must name that DLC too.
 /// </summary>
-internal sealed record ModCase(string Name, Func<Task<JsonNode>> Run, params Dlc[] Needs);
+internal sealed record ModCase(string Id, string Name, Func<Task<JsonNode>> Run, params Dlc[] Needs);
 
 /// <summary>
 /// Multiplayer Compatibility against one mod. Every suite starts by joining and checking that compat initialized for
@@ -34,7 +35,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     private List<CaseResult>? cases;
     private List<ModCase>? modCases;
 
-    /// <summary>Case ID prefix, such as VEF.</summary>
+    /// <summary>Case ID prefix, such as VEF. Every case's ID starts with it.</summary>
     protected abstract string Prefix { get; }
 
     /// <summary>Package IDs compat must report "Initialized compatibility for".</summary>
@@ -45,15 +46,26 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     /// <summary>Window types whose open count each peer reports, and the peers must agree on.</summary>
     protected virtual string[] Windows => [];
 
-    private List<ModCase> AllCases => modCases ??=
-    [
-        new("Host and direct join", Connect),
-        new("Multiplayer Compatibility initializes on both peers", CompatInitialized),
-        .. ModCases(),
-    ];
+    // The setup cases, which come first: they get IDs of their own, so the mod's cases keep their tickets' numbers.
+    private const int SetupCases = 2;
 
-    public override List<CaseResult> Cases => cases ??=
-        AllCases.Select((c, i) => new CaseResult($"{Prefix}{i + 1:00}", c.Name)).ToList();
+    private List<ModCase> AllCases => modCases ??= CheckIds(
+    [
+        new($"{Prefix}-join", "Host and direct join", Connect),
+        new($"{Prefix}-compat", "Multiplayer Compatibility initializes on both peers", CompatInitialized),
+        .. ModCases(),
+    ]);
+
+    public override List<CaseResult> Cases => cases ??= AllCases.Select(c => new CaseResult(c.Id, c.Name)).ToList();
+
+    private List<ModCase> CheckIds(List<ModCase> all)
+    {
+        if (all.FirstOrDefault(c => !c.Id.StartsWith(Prefix, StringComparison.Ordinal)) is { } other)
+            throw new InvalidOperationException($"Case {other.Id} of a {Prefix} suite does not start with {Prefix}");
+        if (all.GroupBy(c => c.Id).FirstOrDefault(g => g.Count() > 1) is { } twice)
+            throw new InvalidOperationException($"Two {Prefix} cases have the ID {twice.Key}");
+        return all;
+    }
 
     /// <summary>
     /// Whether a failed case of the mod is followed by the next one rather than stopping the suite. The client rejoins
@@ -70,19 +82,28 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
             {
                 await Step(Cases[i].Id, AllCases[i].Run, AllCases[i].Needs);
             }
-            // The first two cases set up the session; nothing after them can run without it.
-            catch (CaseFailure) when (ResyncAfterFailure && i >= 2 && i < (AllCases.Count - 1))
+            // The setup cases set up the session; nothing after them can run without it.
+            catch (CaseFailure) when (ResyncAfterFailure && i >= SetupCases && i < (AllCases.Count - 1))
             {
                 await ResyncAsync();
             }
         }
     }
 
-    /// <summary>Rejoins the client, which reloads the host's game, so the next case starts from one state.</summary>
+    /// <summary>
+    /// Rejoins the client, which loads the host's game, so the next case starts from one state. A rejoin loads the last
+    /// join point and replays the commands since it, and a command the client sent while the peers differed need not
+    /// replay the way it ran. Smart Medicine's tend-spot cancel destroys the spot on the client alone, and the synced
+    /// call inside that destroy names a thing the client no longer has; replaying it after a rejoin desynced the client.
+    /// So the host writes a join point of its current game first, and the client rejoins with no commands to replay.
+    /// </summary>
     private async Task ResyncAsync()
     {
-        Console.WriteLine("Rejoining the client, so the next case starts from the host's game...");
+        Console.WriteLine("Rejoining the client from a new join point, so the next case starts from the host's game...");
         await host.InvokeAsync("pause", ct);
+        await Both(p => p.EventAsync("arm reload", "reload_armed", ct));
+        await host.InvokeAsync("save reload", ct);
+        await WaitPair(p => p.All(v => (bool?)v["reload_reconstructed"] == true), 90);
         await client.EventAsync("rejoin", "rejoin_requested", ct);
         await WaitPair(p => (bool?)p[1]["rejoin_reconstructed"] == true, 180);
     }

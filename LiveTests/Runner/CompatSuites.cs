@@ -39,6 +39,7 @@ internal static partial class Suites
         UseBedrollsSuite.Definition,
         SmartMedicineSuite.Definition,
         NiceHealthTabSuite.Definition,
+        BuildFromInventorySuite.Definition,
         // A player's whole mod list rather than one mod.
         DefaultModsSuite.Definition,
     ]);

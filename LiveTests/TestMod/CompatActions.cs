@@ -15,6 +15,10 @@ public static partial class Actions
     {
         Sync.RegisterSyncMethod(typeof(Actions), nameof(GiveNamed));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(ClearAround));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(NameBuilder));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(RemoveAll));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(PlaceBlueprintNamed));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(PickUpAndDeliver));
         RegisterFixtures();
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnShooter));
     }
