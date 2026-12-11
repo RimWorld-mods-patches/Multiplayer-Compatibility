@@ -55,16 +55,15 @@ internal sealed class NiceHealthTabSuite : CompatSuite
 
     protected override bool ResyncAfterFailure => true;
 
-    // Runner case IDs start at NHT03: NHT01 and NHT02 are the host/join and compat cases. The ticket's IDs are in brackets.
     protected override IEnumerable<ModCase> ModCases()
     {
         return
         [
-            new("[NHT01] Client toggles self-tend from the overview", SelfTendAsync),
-            new("[NHT02] Client sets medical care with the medicine row's setter", MedicineSetterAsync),
-            new("[NHT03] Client sets medical care with the medicine row's dropdown (control)", MedicineDropdownAsync),
-            new("[NHT04] Client sets the food policy (control)", FoodPolicyAsync),
-            new("[NHT05] Client adds two surgeries, suspends one, drags the second above the first and deletes one", SurgeriesAsync),
+            new("NHT01", "Client toggles self-tend from the overview", SelfTendAsync),
+            new("NHT02", "Client sets medical care with the medicine row's setter", MedicineSetterAsync),
+            new("NHT03", "Client sets medical care with the medicine row's dropdown (control)", MedicineDropdownAsync),
+            new("NHT04", "Client sets the food policy (control)", FoodPolicyAsync),
+            new("NHT05", "Client adds two surgeries, suspends one, drags the second above the first and deletes one", SurgeriesAsync),
         ];
     }
 
