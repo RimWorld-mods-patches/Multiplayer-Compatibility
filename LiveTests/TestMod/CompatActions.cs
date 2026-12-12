@@ -22,6 +22,7 @@ public static partial class Actions
         RegisterFixtures();
         RegisterReplaceStuff();
         RegisterDefensivePositions();
+        RegisterQualityBuilder();
     }
 
     static partial void RegisterFixtures();

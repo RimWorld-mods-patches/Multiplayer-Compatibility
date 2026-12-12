@@ -193,6 +193,15 @@ internal sealed class QualityBuilderSuite : CompatSuite
     private const string ToggleCommand = "QualityBuilder.CompQualityBuilder+ToggleCommand";
     private const string Skilled = "QualityBuilder._Designator_SkilledBuilder";
     private const string Unskilled = "QualityBuilder._Designator_UnSkilledBuilder";
+    private const string Novice = "novice";
+    private const string Master = "master";
+    private const string Construction = "skill:Construction.levelInt";
+
+    // The mod's kick cooldown: it kicks builders off one frame at most once per this many ticks.
+    private const int KickCooldownTicks = 600;
+
+    // Names are saved in the host's game, so a warm join after a failed case keeps them.
+    private bool _builders;
 
     public QualityBuilderSuite(Peer hostPeer, Peer clientPeer, CancellationToken token)
         : base(hostPeer, clientPeer, token)
@@ -201,6 +210,9 @@ internal sealed class QualityBuilderSuite : CompatSuite
 
     protected override string Prefix => "QB";
     protected override string[] CompatFor => ["hatti.qualitybuilder"];
+
+    // QB09 to QB11 expect failures until compat syncs them; each case after a failure starts from a warm join.
+    protected override bool ResyncAfterFailure => true;
 
     // The comp saves its switch as "Quality", only when on, and the minimum quality only when above Awful. The mod
     // marks the frame with one designation per minimum quality: SkilledBuilder for Awful, SkilledBuilder5 for Excellent.
@@ -289,7 +301,163 @@ internal sealed class QualityBuilderSuite : CompatSuite
                 await WaitThings(t => MinQuality(t["bed"]) == "Masterwork");
                 return await SaveReloadKeeps(("bed", "Quality"), ("bed", "desiredMinQuality"));
             }),
+            new("QB09", "Client opens and closes a right-click menu on a frame an unskilled colonist is building", RightClickKeepsBuilderAsync),
+            new("QB10", "Client sets the map's default minimum quality; a new blueprint gets it on both peers", MapDefaultAsync),
+            // Last: when no kick happens it is BLOCKED, which stops the suite.
+            new("QB11", "Warm rejoin within the kick cooldown keeps the builders equal", WarmJoinAfterKickAsync),
         ];
+    }
+
+    private static XElement Saved(JsonObject i, string name)
+    {
+        return XElement.Parse((string)i["things"]![name]!["saved"]!);
+    }
+
+    private static string? Job(JsonObject state, string pawn)
+    {
+        return (string?)state["jobs"]?[pawn]?["def"];
+    }
+
+    /// <summary>
+    /// A novice (Construction 0) and a master builder (20), named once a run, with the bed frame's minimum quality at
+    /// Excellent, so the master is the best builder and the novice is below the mod's bar. The game is paused.
+    /// </summary>
+    private async Task BuildersAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        if (!_builders)
+        {
+            await NameColonistAsync(Novice, 0);
+            await NameColonistAsync(Master, 1);
+            _builders = true;
+        }
+
+        await SetAsync(Novice, Construction, "0");
+        await SetAsync(Master, Construction, "20");
+        await Invoke(
+            host,
+            ToggleCommand,
+            "get_RightClickFloatMenuOptions",
+            select: "bed",
+            newInstance: true,
+            chooseOption: true,
+            optionKey: "QualityCategory_Excellent");
+        await WaitInspect(i => On(Bed(i)) && (MinQuality(Bed(i)) == "Excellent"));
+    }
+
+    // The mod kicks unqualified builders from JobOnThing, which right-click menus call too. Vanilla's menu calls it
+    // forced, and the mod kicks only on an unforced call, so the menu leaves the novice at work: it offers "Prioritize
+    // constructing …", which shows that JobOnThing ran and found the job.
+    private async Task<JsonNode> RightClickKeepsBuilderAsync()
+    {
+        await BuildersAsync();
+        await host.RequestAsync("qb build", "qb_building", new JsonObject { ["pawn"] = Novice, ["frame"] = "bed" }, ct);
+        var jobs = new JsonObject { ["jobs"] = new JsonArray(Novice) };
+        await WaitState(jobs, s => Job(s, Novice) == "FinishFrame");
+        await Select(client, Master);
+        var menu = await OpenRightClickMenu(client, "bed");
+        var pair = await WaitState(jobs, s => Job(s, Novice) == "FinishFrame", timeoutSeconds: 15);
+        return new JsonObject { ["menu"] = menu.DeepClone(), ["state"] = Arr(pair) };
+    }
+
+    // The default applies when a blueprint spawns, and its frame takes the blueprint's setting, so the new "frame" of
+    // the ticket is a blueprint here. The settings window changes only the clicking peer's map settings.
+    private async Task<JsonNode> MapDefaultAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        await client.RequestAsync("qb map settings", "qb_map_settings", new JsonObject { ["quality"] = "Excellent" }, ct);
+        await host.RequestAsync("blueprint", "placed", new JsonObject { ["name"] = "bed2", ["def"] = "Bed" }, ct);
+        var settings = new[] { await QbStateAsync(host), await QbStateAsync(client) };
+        settings[0].Remove("kicks");
+        settings[1].Remove("kicks");
+        try
+        {
+            var pair = await WaitInspect(i => MinQuality(Saved(i, "bed2")) == "Excellent", timeoutSeconds: 15);
+            return new JsonObject { ["settings"] = Arr(settings), ["inspect"] = Arr(pair) };
+        }
+        catch (TimeoutException e)
+        {
+            var differences = Acceptance.Differences(settings[0], settings[1], host.Role, client.Role);
+            throw new CaseFailure($"bed2 did not get the client's Excellent on both peers ({e.Message}); the map settings differ: "
+                + string.Join("; ", differences), Arr(settings));
+        }
+    }
+
+    // The kick cooldown is not saved, so a client that warm-joins within it may kick again where the host does not.
+    // A kick needs an unforced JobOnThing of the master on a frame the novice is building; the novice's reservation
+    // makes that call return no job before the mod's postfix runs, so the case first finds out whether a kick happens.
+    private async Task<JsonNode> WarmJoinAfterKickAsync()
+    {
+        await BuildersAsync();
+        await host.RequestAsync("qb build", "qb_building", new JsonObject { ["pawn"] = Novice, ["frame"] = "bed" }, ct);
+        var start = (int)(await WaitPair())[0]["game_tick"]!;
+        var kicked = await RunUntilKickAsync(start + KickCooldownTicks);
+        if (kicked == null)
+        {
+            // A novice's failed construction can end its job without a kick; then the reservation is not why.
+            var after = (await WaitState(new JsonObject { ["jobs"] = new JsonArray(Novice) }))[0];
+            var job = Job(after, Novice);
+            var target = (string?)after["jobs"]?[Novice]?["targets"]?[0];
+            if (job != "FinishFrame" || target != "bed")
+            {
+                throw new CaseBlocked($"No kick in {KickCooldownTicks} ticks, and the novice's job ended without one: it is on "
+                    + $"{job ?? "no job"} ({target ?? "no target"})");
+            }
+
+            throw new CaseBlocked($"No kick in {KickCooldownTicks} ticks: the novice still holds the frame (FinishFrame on bed), so "
+                + "the master's unforced JobOnThing finds no job before the kick, and a right click calls it forced, which skips the kick");
+        }
+
+        await WarmJoinAsync();
+        await host.RequestAsync("qb build", "qb_building", new JsonObject { ["pawn"] = Novice, ["frame"] = "bed" }, ct);
+        var jobs = new JsonObject { ["jobs"] = new JsonArray(Novice, Master) };
+        await host.InvokeAsync("resume", ct);
+        try
+        {
+            await WaitPair(p => p.All(v => (int?)v["game_tick"] >= kicked + KickCooldownTicks), 120);
+        }
+        finally
+        {
+            await host.InvokeAsync("pause", ct);
+        }
+
+        var pair = await WaitState(jobs);
+        return new JsonObject { ["kicked_at"] = kicked, ["state"] = Arr(pair) };
+    }
+
+    /// <summary>Runs until the host's mod records a kick on the bed, or until the tick; returns the kick's tick.</summary>
+    private async Task<int?> RunUntilKickAsync(int untilTick)
+    {
+        await host.InvokeAsync("resume", ct);
+        try
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(120);
+            while (DateTime.UtcNow < deadline)
+            {
+                if ((int?)(await QbStateAsync(host))["kicks"]?["bed"] is { } tick)
+                {
+                    return tick;
+                }
+
+                if ((int?)(await host.SnapshotAsync(ct))["game_tick"] >= untilTick)
+                {
+                    return null;
+                }
+
+                await Task.Delay(250, ct);
+            }
+
+            throw new CaseFailure($"The game did not reach tick {untilTick} in 120 s");
+        }
+        finally
+        {
+            await host.InvokeAsync("pause", ct);
+        }
+    }
+
+    private Task<JsonObject> QbStateAsync(Peer peer)
+    {
+        return peer.EventAsync("qb state", "qb_state", ct);
     }
 }
 
