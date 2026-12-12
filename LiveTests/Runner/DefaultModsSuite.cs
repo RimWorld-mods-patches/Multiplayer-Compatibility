@@ -91,6 +91,36 @@ internal sealed class DefaultModsSuite : CompatSuite
 
     protected override string Prefix => "DM";
 
+    // The host sends its settings to joining clients, so DM04's client, which starts with its own, is asked to take them.
+    protected override ConfigSync JoinConfigs => ConfigSync.Accept;
+
+    /// <summary>
+    /// One setting per mod of the list whose settings change what the colony does, not only what is drawn: the client
+    /// sets it to <see cref="ClientSetting.Value"/>, unlike the default the host keeps. Chosen from the settings probe of
+    /// 2026-12-12, which listed every ModSettings field of the list (kept in artifacts/rimw40/settings-probe.json). Some
+    /// apply only when the game starts, which the client's restart covers.
+    /// </summary>
+    private sealed record ClientSetting(string Mod, string Field, JsonNode Value);
+
+    private static readonly ClientSetting[] ClientSettings =
+    [
+        new("tradingpost.programmerlily.com", "VisitorsGoToTradeSpot", false),
+        new("avilmask.CommonSense", "clean_before_work", false),
+        new("dogard.cookspoilingfirst", "restrictToHomeZone", false),
+        new("Garwel.DestroyItem", "maxDestroyers", 5),
+        new("Haplo.Miscellaneous.Training", "learningXpMultiplierShooting", 2),
+        new("Mehni.PickUpAndHaul", "_allowCorpses", true),
+        new("Lucifer.RealisticRooms", "minSpaceAverageSized", 20),
+        new("Memegoddess.SmartMedicine", "stockUp", false),
+        new("Krelinos.SocialEXPFromTrade", "GlobalMultiplier", 2),
+        new("Scherub.StonecuttingExtended", "workAmountMultiplier", 0.5),
+        new("dogard.treatdyingfirst", "includePets", true),
+        new("Memegoddess.UseBedrolls", "unassignOnExit", false),
+        new("Cash.WorkPriorityOptimiser", "highPriorityCount", 4),
+        new("Mlie.WeHadATrader", "IgnoreGuests", true),
+        new("Mlie.RoadsOfTheRim", "OverrideCosts", false),
+    ];
+
     // The mods of the list that compat patches.
     protected override string[] CompatFor =>
     [
@@ -118,17 +148,132 @@ internal sealed class DefaultModsSuite : CompatSuite
     {
         return
         [
-            new("DM01", "The colony runs an in-game hour on both peers", async () =>
+            new("DM01", "The colony runs an in-game hour on both peers", () => AttributedAsync(async () => await RunHourAsync())),
+            new("DM02", "The client views the world and its colony again, then the colony runs an hour", () => AttributedAsync(async () =>
             {
-                var start = (int)(await WaitInspect())[0]["tick"]!;
-                var running = await RunUntil(i => (int)i["tick"]! >= (start + RunTicks), timeoutSeconds: 180);
-                var paused = await WaitInspect();
-                return new JsonObject
-                {
-                    ["running"] = Arr(running),
-                    ["paused"] = Arr(paused),
-                };
-            }),
+                await client.RequestAsync("view", "view_requested", new JsonObject { ["world"] = true }, ct);
+                var world = await WaitPair(p => (string?)p[1]["view"] == "world");
+                await client.RequestAsync("view", "view_requested", new JsonObject(), ct);
+                var map = await WaitPair(p => (string?)p[1]["view"] == "map");
+                var hour = await RunHourAsync();
+                hour["world_view"] = Arr(world);
+                hour["map_view"] = Arr(map);
+                return hour;
+            })),
+            new("DM03", "The client leaves and joins again, then the colony runs an hour", () => AttributedAsync(async () =>
+            {
+                // The host syncs its settings, and a mod's settings file can change during a session, so the returning
+                // client may be asked to take them: it does, as a player would, and the evidence lists the mods that differed.
+                var join = await WarmJoinAsync(ConfigSync.Accept);
+                var hour = await RunHourAsync();
+                hour["join"] = join;
+                hour["differing_at_rejoin"] = join["join_configs"]?["differing"]?.DeepClone();
+                return hour;
+            })),
+            // Last: after it, the client's settings are the host's again.
+            new("DM04", "The client changed its settings since the last session, takes the host's at the join, and both play by them",
+                () => AttributedAsync(TakeHostSettingsAsync)),
         ];
+    }
+
+    private async Task<JsonObject> RunHourAsync()
+    {
+        var start = (int)(await WaitInspect())[0]["tick"]!;
+        JsonObject[] running;
+        await host.InvokeAsync("resume", ct);
+        try
+        {
+            running = await WaitInspect(i => (int)i["tick"]! >= (start + RunTicks), timeoutSeconds: 180, allowRunning: true);
+        }
+        catch (Exception e) when (e is CaseFailure or TimeoutException)
+        {
+            // Time stops while Multiplayer waits for a peer: say what each one is busy with.
+            var why = new List<string>();
+            foreach (var peer in new[] { host, client })
+            {
+                var s = await peer.SnapshotAsync(ct);
+                why.Add($"{peer.Role}: timer {s["timer"]}, long event {s["long_event"]?.ToJsonString() ?? "none"}, simulating {s["simulating"]}, "
+                    + $"maps {s["maps"]?.ToJsonString()}, last pause {s["last_map_pause"]}, last time component {s["last_map_time_comp"]}");
+            }
+
+            throw new CaseFailure($"{e.Message}; {string.Join("; ", why)}", (e as CaseFailure)?.Evidence);
+        }
+        finally
+        {
+            await host.InvokeAsync("pause", ct);
+        }
+
+        var paused = await WaitInspect();
+        return new JsonObject
+        {
+            ["running"] = Arr(running),
+            ["paused"] = Arr(paused),
+        };
+    }
+
+    private async Task<JsonNode> TakeHostSettingsAsync()
+    {
+        // The client's game writes each setting into its settings file, as a player's settings window does; the warm join
+        // restarts it, it reads them, and the host's synced settings then differ from them.
+        // After taking the host's settings, Multiplayer points the client's settings files, read and written, at its copy
+        // of the host's until the game restarts on its own. A warm join that declines them restarts the client that way,
+        // so the settings below land in its own Config folder.
+        var ownConfigs = await WarmJoinAsync(ConfigSync.Decline);
+        var hostValues = new Dictionary<ClientSetting, JsonNode?>();
+        var clientValues = new Dictionary<ClientSetting, JsonNode?>();
+        foreach (var setting in ClientSettings)
+        {
+            hostValues[setting] = (await ReadSetting(host, setting.Mod, setting.Field))["after"]?.DeepClone();
+            await SetSetting(client, setting.Mod, setting.Field, setting.Value);
+            // Read back on its own, so the evidence shows the client really held a different value before the join.
+            clientValues[setting] = (await ReadSetting(client, setting.Mod, setting.Field))["after"]?.DeepClone();
+            if (JsonNode.DeepEquals(clientValues[setting], hostValues[setting]))
+            {
+                throw new CaseFailure($"{setting.Mod} {setting.Field}: the client's value {clientValues[setting]?.ToJsonString()} is the host's");
+            }
+        }
+
+        var join = await WarmJoinAsync(ConfigSync.Accept);
+        var differing = (join["join_configs"]?["differing"] as JsonArray ?? [])
+            .Select(d => ((string?)d ?? "").Split('/')[0].ToLowerInvariant()).ToHashSet();
+        var problems = new List<string>();
+        var settings = new JsonArray();
+        foreach (var setting in ClientSettings)
+        {
+            var onHost = (await ReadSetting(host, setting.Mod, setting.Field))["after"];
+            var onClient = (await ReadSetting(client, setting.Mod, setting.Field))["after"];
+            var row = $"{setting.Mod} {setting.Field}";
+            if (!differing.Contains(setting.Mod.ToLowerInvariant()))
+            {
+                problems.Add($"{row}: the client's setting did not differ at the join");
+            }
+
+            if (!JsonNode.DeepEquals(onClient, hostValues[setting]) || !JsonNode.DeepEquals(onHost, hostValues[setting]))
+            {
+                problems.Add($"{row}: host {onHost?.ToJsonString()}, client {onClient?.ToJsonString()}, the host's was "
+                    + $"{hostValues[setting]?.ToJsonString()} and the client wrote {setting.Value.ToJsonString()}");
+            }
+
+            settings.Add(new JsonObject
+            {
+                ["mod"] = setting.Mod,
+                ["field"] = setting.Field,
+                ["client_wrote"] = setting.Value.DeepClone(),
+                ["client_before_join"] = clientValues[setting]?.DeepClone(),
+                ["host_value"] = hostValues[setting]?.DeepClone(),
+                ["host_after"] = onHost?.DeepClone(),
+                ["client_after"] = onClient?.DeepClone(),
+            });
+        }
+
+        var evidence = new JsonObject { ["own_configs_join"] = ownConfigs, ["join"] = join, ["settings"] = settings };
+        if (problems.Count > 0)
+        {
+            throw new CaseFailure(string.Join("; ", problems), evidence);
+        }
+
+        // Both play an hour by the host's settings, the restarted client included, without a desync.
+        evidence["hour"] = await RunHourAsync();
+        return evidence;
     }
 }
