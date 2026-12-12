@@ -43,6 +43,7 @@ internal static partial class Suites
         SpoilingFirstSuite.Definition,
         ReplaceStuffSuite.Definition,
         DefensivePositionsSuite.Definition,
+        OneSpotPerMapSuite.Definition,
         // Simulation settings, synced at the join and changed mid-game.
         ModSettingsSuite.Definition,
         // A player's whole mod list rather than one mod.
