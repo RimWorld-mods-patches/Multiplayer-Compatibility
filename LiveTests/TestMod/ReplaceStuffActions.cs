@@ -28,6 +28,36 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SetStorage));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnOver));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(WorkOff));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(SetSkill));
+    }
+
+    /// <summary>
+    /// Sets the named pawn "pawn"'s skill "skill" to "level" (0 to 20) on every peer, without a passion, so a case's
+    /// worker works at a known speed rather than the one a generated colonist happens to have. For example {"pawn":
+    /// "builder", "skill": "Construction", "level": 20}.
+    /// </summary>
+    [DebugAction(Category, "Live: skill", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void SkillRequest()
+    {
+        var request = Request();
+        Require(NamedThing(Str(request, "pawn")) is Pawn { skills: not null }, $"{Str(request, "pawn")} is not a pawn with skills");
+        Require(DefDatabase<SkillDef>.GetNamedSilentFail(Str(request, "skill") ?? "") != null, $"Unknown skill {Str(request, "skill")}");
+        var level = Int(request, "level", SkillRecord.MaxLevel);
+        Require(level is >= SkillRecord.MinLevel and <= SkillRecord.MaxLevel,
+            $"level is {SkillRecord.MinLevel} to {SkillRecord.MaxLevel}, not {level}");
+        SetSkill(Str(request, "pawn"), Str(request, "skill"), level);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void SetSkill(string pawnName, string skillName, int level)
+    {
+        RequireSynchronized("Skills set up a fixture, so they must be synchronized");
+        var skill = ((Pawn)NamedThing(pawnName)).skills.GetSkill(DefDatabase<SkillDef>.GetNamed(skillName));
+        Require(!skill.TotallyDisabled, $"{pawnName} cannot learn {skillName}");
+        skill.Level = level;
+        skill.xpSinceLastLevel = 0f;
+        skill.passion = Passion.None;
+        Emit("skill_set", new { pawn = pawnName, skill = skillName, level = skill.Level });
     }
 
     /// <summary>

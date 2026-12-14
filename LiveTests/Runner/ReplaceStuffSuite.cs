@@ -315,9 +315,10 @@ internal sealed class ReplaceStuffSuite : CompatSuite
         await WaitInspect(i => Spawned(i, name) && Spawned(i, builder));
     }
 
-    // Makes "name", a colonist near "near" who only builds and hauls, and the only one who builds. The colonists the game
-    // starts with, and earlier cases' builders, could build too: one that takes the case's frame at a low skill builds it
-    // for hours while the case's builder waits.
+    // Makes "name", a colonist near "near" who only builds and hauls, and the only one who builds, at the top skill. The
+    // colonists the game starts with, and earlier cases' builders, could build too: one that takes the case's frame at a
+    // low skill builds it for hours while the case's builder waits. A generated colonist's own skill could be as low, and
+    // a low skill also fails constructions.
     private async Task OnlyBuilderAsync(string name, string near)
     {
         await host.RequestAsync("work off", "work_off", new JsonObject { ["work"] = "Construction" }, ct);
@@ -325,6 +326,7 @@ internal sealed class ReplaceStuffSuite : CompatSuite
         {
             ["name"] = name, ["near"] = near, ["work"] = new JsonArray("Construction", "Hauling"), ["only"] = true,
         }, ct);
+        await host.RequestAsync("skill", "skill_set", new JsonObject { ["pawn"] = name, ["skill"] = "Construction", ["level"] = 20 }, ct);
     }
 
     // Three stacks west of "near", three times a building's cost: a failed construction destroys half of what was
