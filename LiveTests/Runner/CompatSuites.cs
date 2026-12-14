@@ -41,6 +41,7 @@ internal static partial class Suites
         NiceHealthTabSuite.Definition,
         BuildFromInventorySuite.Definition,
         SpoilingFirstSuite.Definition,
+        ReplaceStuffSuite.Definition,
         // Simulation settings, synced at the join and changed mid-game.
         ModSettingsSuite.Definition,
         // A player's whole mod list rather than one mod.
