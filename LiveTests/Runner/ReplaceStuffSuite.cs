@@ -7,8 +7,8 @@ namespace LiveTests.Runner;
 /// carried over to a replacement. Compat sends the replace designator's stuff with each designation, as Multiplayer
 /// rebuilds the designator through its constructor, which resets the stuff to wood. Its fog fix reads the viewed map
 /// inside the tick, which compat makes the blueprint's map, and each player's blueprint-over-rock toggle, which compat
-/// sets to the mod's default for the re-check. The bridge cancel reads the local selection, and a storage replacement
-/// copies its settings through an unsaved scheduler.
+/// sets to the mod's default for the re-check. The bridge cancel reads the local selection, which compat ignores in
+/// multiplayer, and a storage replacement copies its settings through an unsaved scheduler.
 /// </summary>
 internal sealed class ReplaceStuffSuite : CompatSuite
 {
@@ -279,7 +279,8 @@ internal sealed class ReplaceStuffSuite : CompatSuite
     }
 
     // Replace Stuff cancels what was planned above a bridge when the bridge is cancelled, unless the local player has it
-    // selected: the host keeps its selected wall blueprint, the client removes it.
+    // selected; compat ignores the selection in multiplayer. Without that, the host keeps its selected wall blueprint and
+    // the client removes it.
     private async Task<JsonNode> BridgeCancelAsync()
     {
         await host.InvokeAsync("pause", ct);

@@ -2,8 +2,10 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using Multiplayer.API;
+using RimWorld;
 using Verse;
 
 namespace Multiplayer.Compat;
@@ -44,6 +46,13 @@ internal class ReplaceStuff
             prefix: new HarmonyMethod(typeof(ReplaceStuff), nameof(PreUnfogRecheck)),
             finalizer: new HarmonyMethod(typeof(ReplaceStuff), nameof(PostUnfogRecheck)),
             transpiler: new HarmonyMethod(typeof(ReplaceStuff), nameof(CheckFogOnThingMap)));
+
+        // When a bridge blueprint or frame is cancelled, the mod cancels what was planned above it, unless the local
+        // player has it selected, which it reads inside the tick. In multiplayer nothing counts as selected: a thing
+        // cancelled in the same order is already gone when its own synced cancel arrives, and that is skipped.
+        var cancelAboveType = AccessTools.TypeByName("Replace_Stuff.PlaceBridges.CancelAboveBridges");
+        MpCompat.harmony.Patch(MpMethodUtil.GetLambda(cancelAboveType, "CancelAbove", lambdaOrdinal: 0),
+            transpiler: new HarmonyMethod(typeof(ReplaceStuff), nameof(IgnoreSelectionWhenCancelling)));
     }
 
     private static void SyncReplaceStuffDesignator(SyncWorker sync, ref Designator designator)
@@ -101,6 +110,37 @@ internal class ReplaceStuff
             _blueprintOverRockField() = __state.Value;
         }
     }
+
+    private static IEnumerable<CodeInstruction> IgnoreSelectionWhenCancelling(IEnumerable<CodeInstruction> instr,
+        MethodBase baseMethod)
+    {
+        var target = AccessTools.DeclaredMethod(typeof(Selector), nameof(Selector.IsSelected));
+        var replacement = MpMethodUtil.MethodOf(IsSelectedOutsideMultiplayer);
+        var replacedCount = 0;
+
+        foreach (var ci in instr)
+        {
+            if (ci.Calls(target))
+            {
+                ci.opcode = OpCodes.Call;
+                ci.operand = replacement;
+                replacedCount++;
+            }
+
+            yield return ci;
+        }
+
+        const int expected = 1;
+        if (replacedCount != expected)
+        {
+            Log.Warning("Patched incorrect number of Selector.IsSelected calls "
+                + $"(patched {replacedCount}, expected {expected}) "
+                + $"for method {baseMethod.DeclaringType?.Name}:{baseMethod.Name}");
+        }
+    }
+
+    private static bool IsSelectedOutsideMultiplayer(Selector selector, object obj)
+        => !MP.IsInMultiplayer && selector.IsSelected(obj);
 
     private static bool IsUnderFogOnThingMap(Thing thing)
     {
