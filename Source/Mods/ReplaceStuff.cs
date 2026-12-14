@@ -1,4 +1,8 @@
-﻿using HarmonyLib;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using HarmonyLib;
 using Multiplayer.API;
 using Verse;
 
@@ -10,6 +14,8 @@ namespace Multiplayer.Compat;
 internal class ReplaceStuff
 {
     private static AccessTools.FieldRef<Designator, ThingDef> _replaceStuffDefField;
+    private static MethodInfo _isUnderFogMethod;
+    private static Func<Thing, bool> _isUnderFog;
 
     // The loader passes the mod's content pack; this patch has no use for it.
     public ReplaceStuff(ModContentPack _)
@@ -19,6 +25,14 @@ internal class ReplaceStuff
         var type = AccessTools.TypeByName("Replace_Stuff.Designator_ReplaceStuff");
         _replaceStuffDefField = AccessTools.FieldRefAccess<ThingDef>(type, "stuffDef");
         MP.RegisterSyncWorker<Designator>(SyncReplaceStuffDesignator, type, shouldConstruct: true);
+
+        // When a cell is unfogged, the mod re-checks a blueprint on it unless the blueprint is still under fog. That
+        // fog check reads Find.CurrentMap, the map the local player views, inside the tick: in multiplayer, check the
+        // blueprint's own map instead. The call is replaced in the postfix, its only caller, as the one-line check could be inlined.
+        _isUnderFogMethod = AccessTools.DeclaredMethod("Replace_Stuff.OverMineable.FogUtil:IsUnderFog", [typeof(Thing)]);
+        _isUnderFog = AccessTools.MethodDelegate<Func<Thing, bool>>(_isUnderFogMethod);
+        MpCompat.harmony.Patch(AccessTools.DeclaredMethod("Replace_Stuff.OverMineable.UnFogFix:Postfix"),
+            transpiler: new HarmonyMethod(typeof(ReplaceStuff), nameof(CheckFogOnThingMap)));
     }
 
     private static void SyncReplaceStuffDesignator(SyncWorker sync, ref Designator designator)
@@ -31,5 +45,40 @@ internal class ReplaceStuff
         {
             _replaceStuffDefField(designator) = sync.Read<ThingDef>();
         }
+    }
+
+    private static IEnumerable<CodeInstruction> CheckFogOnThingMap(IEnumerable<CodeInstruction> instr, MethodBase baseMethod)
+    {
+        var replacement = MpMethodUtil.MethodOf(IsUnderFogOnThingMap);
+        var replacedCount = 0;
+
+        foreach (var ci in instr)
+        {
+            if (ci.Calls(_isUnderFogMethod))
+            {
+                ci.operand = replacement;
+                replacedCount++;
+            }
+
+            yield return ci;
+        }
+
+        const int expected = 1;
+        if (replacedCount != expected)
+        {
+            Log.Warning($"Patched incorrect number of FogUtil.IsUnderFog calls (patched {replacedCount}, expected {expected}) "
+                + $"for method {baseMethod.DeclaringType?.Name}:{baseMethod.Name}");
+        }
+    }
+
+    private static bool IsUnderFogOnThingMap(Thing thing)
+    {
+        if (!MP.IsInMultiplayer)
+        {
+            return _isUnderFog(thing);
+        }
+
+        var fogGrid = thing.Map.fogGrid;
+        return GenAdj.OccupiedRect(thing.Position, thing.Rotation, thing.def.Size).Any(fogGrid.IsFogged);
     }
 }

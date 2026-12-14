@@ -5,9 +5,10 @@ namespace LiveTests.Runner;
 /// <summary>
 /// Replace Stuff: the replace designator's chosen stuff, blueprints over fog and rock, bridge cancels, and settings
 /// carried over to a replacement. Compat sends the replace designator's stuff with each designation, as Multiplayer
-/// rebuilds the designator through its constructor, which resets the stuff to wood. The fog fix reads the viewed map and
-/// each player's blueprint-over-rock toggle inside the tick, the bridge cancel reads the local selection, and a storage
-/// replacement copies its settings through an unsaved scheduler.
+/// rebuilds the designator through its constructor, which resets the stuff to wood. Its fog fix reads the viewed map
+/// inside the tick, which compat makes the blueprint's map. The fog fix also reads each player's blueprint-over-rock
+/// toggle inside the tick, the bridge cancel reads the local selection, and a storage replacement copies its settings
+/// through an unsaved scheduler.
 /// </summary>
 internal sealed class ReplaceStuffSuite : CompatSuite
 {
@@ -237,8 +238,8 @@ internal sealed class ReplaceStuffSuite : CompatSuite
     }
 
     // Replace Stuff re-checks a blueprint when its cell is unfogged, unless it is still under fog, which it reads on the
-    // viewed map. The host sees map A unfogged and destroys the blueprint over the hidden wall; the client looks at map B,
-    // fogged at the same cell, and keeps it.
+    // viewed map; compat makes it read the blueprint's map. Without that, the host sees map A unfogged and destroys the
+    // blueprint over the hidden wall, while the client looks at map B, fogged at the same cell, and keeps it.
     private async Task<JsonNode> FogWithSplitViewAsync()
     {
         await host.InvokeAsync("pause", ct);
