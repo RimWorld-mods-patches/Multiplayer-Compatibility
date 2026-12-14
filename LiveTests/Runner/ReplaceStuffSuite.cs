@@ -125,11 +125,8 @@ internal sealed class ReplaceStuffSuite : CompatSuite
         await host.RequestAsync("spawn stuffed", "spawned", new JsonObject { ["name"] = Lamp, ["def"] = "StandingLamp", ["near"] = RoomWall, ["dx"] = 2 }, ct);
         await host.RequestAsync("roof", "roofed", new JsonObject { ["around"] = Lamp, ["radius"] = 1 }, ct);
         await DropMaterialsAsync("steel", "Steel", RoomWall);
-        await host.RequestAsync("colonist", "spawned", new JsonObject
-        {
-            // Near the steel, outside the room: a colonist made inside it could not get out.
-            ["name"] = Builder, ["near"] = "steel", ["work"] = new JsonArray("Construction", "Hauling"), ["only"] = true,
-        }, ct);
+        // Near the steel, outside the room: a colonist made inside it could not get out.
+        await OnlyBuilderAsync(Builder, "steel");
         var before = await WaitPeersAsync(null, RoomReads, r => ReadValue(r, Lamp, "room.PsychologicallyOutdoors") == "False");
         string[] frames = ["Wall_ReplaceStuff"];
         // Earlier cases may have left replace frames of their own.
@@ -314,11 +311,20 @@ internal sealed class ReplaceStuffSuite : CompatSuite
             ["name"] = name, ["def"] = def, ["stuff"] = stuff, ["near"] = anchor, ["dx"] = 2,
         }, ct);
         await DropMaterialsAsync(anchor + " steel", material, anchor);
+        await OnlyBuilderAsync(builder, anchor + " steel");
+        await WaitInspect(i => Spawned(i, name) && Spawned(i, builder));
+    }
+
+    // Makes "name", a colonist near "near" who only builds and hauls, and the only one who builds. The colonists the game
+    // starts with, and earlier cases' builders, could build too: one that takes the case's frame at a low skill builds it
+    // for hours while the case's builder waits.
+    private async Task OnlyBuilderAsync(string name, string near)
+    {
+        await host.RequestAsync("work off", "work_off", new JsonObject { ["work"] = "Construction" }, ct);
         await host.RequestAsync("colonist", "spawned", new JsonObject
         {
-            ["name"] = builder, ["near"] = anchor + " steel", ["work"] = new JsonArray("Construction", "Hauling"), ["only"] = true,
+            ["name"] = name, ["near"] = near, ["work"] = new JsonArray("Construction", "Hauling"), ["only"] = true,
         }, ct);
-        await WaitInspect(i => Spawned(i, name) && Spawned(i, builder));
     }
 
     // Three stacks west of "near", three times a building's cost: a failed construction destroys half of what was

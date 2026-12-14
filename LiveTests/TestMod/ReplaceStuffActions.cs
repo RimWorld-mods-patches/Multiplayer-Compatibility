@@ -27,6 +27,35 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(TagReplaceable));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SetStorage));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnOver));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(WorkOff));
+    }
+
+    /// <summary>
+    /// Turns the work type "work" off, priority 0, for every free player colonist on every map, on every peer, so a
+    /// colonist made after it is the only one doing that work. For example {"work": "Construction"}.
+    /// </summary>
+    [DebugAction(Category, "Live: work off", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void WorkOffRequest()
+    {
+        var work = Str(Request(), "work");
+        Require(DefDatabase<WorkTypeDef>.GetNamedSilentFail(work ?? "") != null, $"Unknown work type {work}");
+        WorkOff(work);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void WorkOff(string workName)
+    {
+        RequireSynchronized("Work settings set up a fixture, so they must be synchronized");
+        var work = DefDatabase<WorkTypeDef>.GetNamed(workName);
+        var colonists = Find.Maps.SelectMany(m => m.mapPawns.FreeColonistsSpawned)
+            .Where(p => (p.workSettings?.EverWork ?? false) && !p.WorkTypeIsDisabled(work) && (p.workSettings.GetPriority(work) != 0))
+            .ToList();
+        foreach (var pawn in colonists)
+        {
+            pawn.workSettings.SetPriority(work, 0);
+        }
+
+        Emit("work_off", new { work = workName, colonists = colonists.Select(p => p.LabelShort).ToArray() });
     }
 
     /// <summary>
