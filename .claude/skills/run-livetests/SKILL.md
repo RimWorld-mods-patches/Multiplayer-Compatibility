@@ -43,10 +43,11 @@ dotnet artifacts/livetests/runner/multiplayer-compat-livetests.dll --suite <suit
 Without a local `dotnet`, build in a .NET SDK container instead, and run the native runner it writes for this machine.
 `Bundle` copies every file of each folder it embeds, so give it packaged mods, not the checkout with its `.git` and
 `Source`: compat as `release-integration.yml` packages it (`About`, `Assemblies`, `Referenced`, `Languages`), and
-Multiplayer as the checkout's own release workflow packages it.
+Multiplayer as the checkout's own release workflow packages it. The folders are separated by `;`, quoted for the
+command line: a `,` there separates properties (MSB1006).
 
 ```sh
-dotnet msbuild LiveTests/livetests.proj -t:Bundle -p:LiveTestsMods=<packaged compat>,<packaged Multiplayer> \
+dotnet msbuild LiveTests/livetests.proj -t:Bundle '-p:LiveTestsMods="<packaged compat>;<packaged Multiplayer>"' \
   -p:LiveTestsStamp=local -p:LiveTestsOutput=<folder>
 ```
 
