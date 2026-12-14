@@ -83,7 +83,25 @@ internal sealed class DefensivePositionsSuite : CompatSuite
 
         var state = new JsonObject { ["jobs"] = new JsonArray(Alice) };
         var pair = await WaitState(state, s => (string?)s["jobs"]?[Alice]?["def"] == SendJob);
-        return new JsonObject { ["saved"] = saved, ["state"] = Arr(pair) };
+        var evidence = new JsonObject { ["saved"] = saved, ["state"] = Arr(pair) };
+        // Both peers must path to the cell the client saved, which a job reports as IntVec3.ToString().
+        var cell = $"({saved[0]}, 0, {saved[1]})";
+        var wrong = new List<string>();
+        foreach (var (peer, s) in new[] { (host, pair[0]), (client, pair[1]) })
+        {
+            var target = (string?)s["jobs"]?[Alice]?["targets"]?[0];
+            if (target != cell)
+            {
+                wrong.Add($"the {peer.Role}'s alice goes to {target ?? "no cell"}");
+            }
+        }
+
+        if (wrong.Count > 0)
+        {
+            throw new CaseFailure($"alice does not go to the client's saved cell {cell}: " + string.Join("; ", wrong), evidence);
+        }
+
+        return evidence;
     }
 
     // The mode toggle is scheduled on the clicking peer and applied in its map component's next tick.

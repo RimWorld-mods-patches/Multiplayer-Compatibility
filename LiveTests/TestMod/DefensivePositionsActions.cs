@@ -2,10 +2,8 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using HarmonyLib;
 using LudeonTK;
-using Multiplayer.Client;
 using RimWorld;
 using RimWorld.Planet;
 using UnityEngine;
@@ -20,10 +18,8 @@ public static partial class Actions
 {
     private const string DpNamespace = "DefensivePositions.";
 
-    private static void RegisterDefensivePositions()
-    {
-        Sync.RegisterSyncMethod(typeof(Actions), nameof(Teleport));
-    }
+    // Defensive Positions has no synchronized fixture of its own yet; one added here gives this a body.
+    static partial void RegisterDefensivePositions();
 
     /// <summary>
     /// What Defensive Positions holds on this peer: advanced mode and the last advanced slot used (world component),
@@ -190,32 +186,6 @@ public static partial class Actions
 
         Require(press.type == EventType.Used, $"The mod did not take the key {keys.keyBindingA} for DPSquad{squad}");
         Emit("dp_squad_key", new { squad, control = press.control, key = keys.keyBindingA.ToString(), selected = Selected() });
-    }
-
-    /// <summary>
-    /// Moves a named pawn on every peer to the cell at an offset from where it stands, as if it had walked there. For
-    /// example {"thing": "alice", "dx": 3, "dz": 0}.
-    /// </summary>
-    [DebugAction(Category, "Live: teleport", allowedGameStates = AllowedGameStates.PlayingOnMap)]
-    public static void TeleportRequest()
-    {
-        var request = Request();
-        var name = Str(request, "thing");
-        var pawn = NamedThing(name) as Pawn;
-        Require(pawn is { Spawned: true }, $"{name} is not a spawned pawn");
-        var cell = pawn.Position + new IntVec3(Int(request, "dx", 0), 0, Int(request, "dz", 0));
-        Require(cell.InBounds(pawn.Map) && cell.Standable(pawn.Map), $"{name} cannot stand at {cell}");
-        Teleport(name, cell.x, cell.z);
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void Teleport(string name, int x, int z)
-    {
-        RequireSynchronized("Moving a pawn must be synchronized");
-        var pawn = (Pawn)NamedThing(name);
-        pawn.Position = new IntVec3(x, 0, z);
-        pawn.Notify_Teleported(endCurrentJob: true, resetTweenedPos: true);
-        Emit("teleported", new { thing = name, cell = new[] { x, z } });
     }
 
     private static MapComponent DpMapComponent(Map map)
