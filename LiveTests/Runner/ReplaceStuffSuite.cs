@@ -6,9 +6,9 @@ namespace LiveTests.Runner;
 /// Replace Stuff: the replace designator's chosen stuff, blueprints over fog and rock, bridge cancels, and settings
 /// carried over to a replacement. Compat sends the replace designator's stuff with each designation, as Multiplayer
 /// rebuilds the designator through its constructor, which resets the stuff to wood. Its fog fix reads the viewed map
-/// inside the tick, which compat makes the blueprint's map. The fog fix also reads each player's blueprint-over-rock
-/// toggle inside the tick, the bridge cancel reads the local selection, and a storage replacement copies its settings
-/// through an unsaved scheduler.
+/// inside the tick, which compat makes the blueprint's map, and each player's blueprint-over-rock toggle, which compat
+/// sets to the mod's default for the re-check. The bridge cancel reads the local selection, and a storage replacement
+/// copies its settings through an unsaved scheduler.
 /// </summary>
 internal sealed class ReplaceStuffSuite : CompatSuite
 {
@@ -258,12 +258,13 @@ internal sealed class ReplaceStuffSuite : CompatSuite
         }
     }
 
-    // The toggle is each player's own and Replace Stuff reads it inside the tick: the host, with it off, refuses the
-    // blueprint over rock and destroys it; the client, with it on, keeps it.
+    // The toggle is each player's own and Replace Stuff reads it inside the tick; compat re-checks with the mod's
+    // default, on, on every peer. Without that, the host, with it off, refuses the blueprint over rock and destroys it,
+    // while the client, with it on, keeps it.
     private async Task<JsonNode> FogWithTogglesAsync()
     {
         await MakePocketAsync("rs4 base", "rs4 blueprint", "Granite", "Wall", null);
-        // The fog check reads the viewed map: both peers must look at the home map, where the pocket is.
+        // Without compat the fog check reads the viewed map (RS03): both peers look at the home map, where the pocket is.
         await WaitPair(p => p.All(v => ((string?)v["view"] == "map")
             && ((int?)v["current_map"] == v["maps"]!.AsArray().Min(m => (int)m!["id"]!))), 15);
         await host.RequestAsync("set static", "set", new JsonObject { ["type"] = RockToggle, ["path"] = "blueprintOverRock", ["value"] = "false" }, ct);

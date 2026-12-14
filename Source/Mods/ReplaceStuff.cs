@@ -16,6 +16,7 @@ internal class ReplaceStuff
     private static AccessTools.FieldRef<Designator, ThingDef> _replaceStuffDefField;
     private static MethodInfo _isUnderFogMethod;
     private static Func<Thing, bool> _isUnderFog;
+    private static AccessTools.FieldRef<bool> _blueprintOverRockField;
 
     // The loader passes the mod's content pack; this patch has no use for it.
     public ReplaceStuff(ModContentPack _)
@@ -28,10 +29,20 @@ internal class ReplaceStuff
 
         // When a cell is unfogged, the mod re-checks a blueprint on it unless the blueprint is still under fog. That
         // fog check reads Find.CurrentMap, the map the local player views, inside the tick: in multiplayer, check the
-        // blueprint's own map instead. The call is replaced in the postfix, its only caller, as the one-line check could be inlined.
-        _isUnderFogMethod = AccessTools.DeclaredMethod("Replace_Stuff.OverMineable.FogUtil:IsUnderFog", [typeof(Thing)]);
+        // blueprint's own map instead. The call is replaced in the postfix, its only caller, as the one-line check
+        // could be inlined.
+        _isUnderFogMethod = AccessTools.DeclaredMethod(
+            "Replace_Stuff.OverMineable.FogUtil:IsUnderFog", [typeof(Thing)]);
         _isUnderFog = AccessTools.MethodDelegate<Func<Thing, bool>>(_isUnderFogMethod);
+
+        // The same re-check reads the blueprint-over-rock toggle, each player's own play setting. In multiplayer it
+        // runs with the mod's default, on, so every peer keeps or destroys the blueprint alike; the toggle still
+        // applies to the player's own placing.
+        _blueprintOverRockField = AccessTools.StaticFieldRefAccess<bool>(AccessTools.DeclaredField(
+            "Replace_Stuff.OverMineable.PlaySettings_BlueprintOverRockToggle:blueprintOverRock"));
         MpCompat.harmony.Patch(AccessTools.DeclaredMethod("Replace_Stuff.OverMineable.UnFogFix:Postfix"),
+            prefix: new HarmonyMethod(typeof(ReplaceStuff), nameof(PreUnfogRecheck)),
+            finalizer: new HarmonyMethod(typeof(ReplaceStuff), nameof(PostUnfogRecheck)),
             transpiler: new HarmonyMethod(typeof(ReplaceStuff), nameof(CheckFogOnThingMap)));
     }
 
@@ -47,7 +58,8 @@ internal class ReplaceStuff
         }
     }
 
-    private static IEnumerable<CodeInstruction> CheckFogOnThingMap(IEnumerable<CodeInstruction> instr, MethodBase baseMethod)
+    private static IEnumerable<CodeInstruction> CheckFogOnThingMap(IEnumerable<CodeInstruction> instr,
+        MethodBase baseMethod)
     {
         var replacement = MpMethodUtil.MethodOf(IsUnderFogOnThingMap);
         var replacedCount = 0;
@@ -66,8 +78,27 @@ internal class ReplaceStuff
         const int expected = 1;
         if (replacedCount != expected)
         {
-            Log.Warning($"Patched incorrect number of FogUtil.IsUnderFog calls (patched {replacedCount}, expected {expected}) "
+            Log.Warning("Patched incorrect number of FogUtil.IsUnderFog calls "
+                + $"(patched {replacedCount}, expected {expected}) "
                 + $"for method {baseMethod.DeclaringType?.Name}:{baseMethod.Name}");
+        }
+    }
+
+    private static void PreUnfogRecheck(out bool? __state)
+    {
+        __state = null;
+        if (MP.IsInMultiplayer)
+        {
+            __state = _blueprintOverRockField();
+            _blueprintOverRockField() = true;
+        }
+    }
+
+    private static void PostUnfogRecheck(bool? __state)
+    {
+        if (__state.HasValue)
+        {
+            _blueprintOverRockField() = __state.Value;
         }
     }
 
