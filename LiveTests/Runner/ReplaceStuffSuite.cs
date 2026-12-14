@@ -134,10 +134,7 @@ internal sealed class ReplaceStuffSuite : CompatSuite
         string[] frames = ["Wall_ReplaceStuff"];
         // Earlier cases may have left replace frames of their own.
         var framesBefore = Count((await WaitInspect(count: frames))[0], "counts", frames[0]);
-        await client.RequestAsync("ui call", "ui_called", new JsonObject
-        {
-            ["type"] = "LiveTests.Actions", ["method"] = "BuildOver", ["args"] = new JsonArray(RoomWall, "Wall", "Steel"),
-        }, ct);
+        await UiBuildOverAsync(RoomWall, "Wall", "Steel");
         await WaitInspect(i => Count(i, "counts", frames[0]) == framesBefore + 1, frames, 15);
         await host.InvokeAsync("resume", ct);
         await RunUntilThings(t => Value(t[RoomWall], "stuff") == "Steel", 240);
@@ -301,8 +298,10 @@ internal sealed class ReplaceStuffSuite : CompatSuite
         return Arr(await WaitInspect());
     }
 
-    private static (string Thing, string Path)[] ShelfReads(string shelf) =>
-        [(shelf, "settings.Priority"), (shelf, "settings.filter.AllowedDefCount"), (shelf, "settings.filter.AnyAllowedDef")];
+    private static (string Thing, string Path)[] ShelfReads(string shelf)
+    {
+        return [(shelf, "settings.Priority"), (shelf, "settings.filter.AllowedDefCount"), (shelf, "settings.filter.AnyAllowedDef")];
+    }
 
     // A platform with a building of "def" made of "stuff" two cells east of its centre, steel west of it, and a colonist
     // who only builds and hauls.
@@ -335,11 +334,13 @@ internal sealed class ReplaceStuffSuite : CompatSuite
         }
     }
 
-    private Task UiBuildOverAsync(string thing, string def, string stuff) =>
-        client.RequestAsync("ui call", "ui_called", new JsonObject
+    private Task UiBuildOverAsync(string thing, string def, string stuff)
+    {
+        return client.RequestAsync("ui call", "ui_called", new JsonObject
         {
             ["type"] = "LiveTests.Actions", ["method"] = "BuildOver", ["args"] = new JsonArray(thing, def, stuff),
         }, ct);
+    }
 
     // A workbench rebuilt in another stuff is a replace frame: when it is done the old bench takes the new stuff and
     // keeps its bills, the same bill objects. A player does it with the replace designator: building a bench over a bench
@@ -348,7 +349,7 @@ internal sealed class ReplaceStuffSuite : CompatSuite
     private async Task<JsonNode> BenchBillsAsync()
     {
         await BuildSiteAsync("rs6 base", "rs6 bench", "TableButcher", "Steel", "rs6 builder", "WoodLog");
-        foreach (var _ in new[] { 1, 2 })
+        for (var i = 0; i < 2; i++)
         {
             await host.RequestAsync("add bill", "bill_added", new JsonObject { ["on"] = "rs6 bench", ["recipe"] = "ButcherCorpseFlesh", ["pawn"] = "rs6 builder" }, ct);
         }
@@ -385,8 +386,9 @@ internal sealed class ReplaceStuffSuite : CompatSuite
         return await CheckShelfAsync("rs6 small", "the copy queued for the next tick never ran");
     }
 
-    // The copy waits for the next tick in a scheduler the game does not save. A client that joins at a join point made
-    // before that tick never runs it, so its shelf keeps the default settings.
+    // The copy waits for the next tick in a scheduler the game does not save. A join point made before that tick drops
+    // it: making the join point reloads the host's game too, so neither peer runs it and the shelf keeps the default
+    // settings on both.
     private async Task<JsonNode> ShelfRejoinAsync()
     {
         await host.RequestAsync("replace tag", "tagged", new JsonObject { ["tag"] = "LiveTestShelves", ["defs"] = new JsonArray("Shelf", "ShelfSmall") }, ct);
