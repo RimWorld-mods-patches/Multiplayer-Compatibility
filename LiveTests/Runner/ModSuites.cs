@@ -356,6 +356,12 @@ internal sealed class QualityBuilderSuite : CompatSuite
         await WaitState(jobs, s => Job(s, Novice) == "FinishFrame");
         await Select(client, Master);
         var menu = await OpenRightClickMenu(client, "bed");
+        if (menu["keys"]?.AsArray().Any(k => (string?)k == "PrioritizeGeneric") != true)
+        {
+            throw new CaseFailure("The client's menu on bed offered no PrioritizeGeneric, so JobOnThing may not have run and the "
+                + $"case tests nothing; it offered {menu["options"]?.ToJsonString()}", menu.DeepClone());
+        }
+
         var pair = await WaitState(jobs, s => Job(s, Novice) == "FinishFrame", timeoutSeconds: 15);
         return new JsonObject { ["menu"] = menu.DeepClone(), ["state"] = Arr(pair) };
     }
@@ -414,7 +420,7 @@ internal sealed class QualityBuilderSuite : CompatSuite
         await host.InvokeAsync("resume", ct);
         try
         {
-            await WaitPair(p => p.All(v => (int?)v["game_tick"] >= kicked + KickCooldownTicks), 120);
+            await WaitPair(p => p.All(v => (int?)v["game_tick"] >= (kicked + KickCooldownTicks)), 120);
         }
         finally
         {

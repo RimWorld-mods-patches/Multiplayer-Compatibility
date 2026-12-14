@@ -79,7 +79,7 @@ public static partial class Actions
     }
 
     /// <summary>
-    /// What QualityBuilder holds on this peer for the home map: whether it uses the map's own settings and their
+    /// What QualityBuilder holds on this peer for the map it looks at: whether it uses the map's own settings and their
     /// default minimum quality and switch, and the unsaved kick cooldown, as {"frame name": tick of the last kick}.
     /// </summary>
     [DebugAction(Category, "Live: qb state", allowedGameStates = AllowedGameStates.PlayingOnMap)]
@@ -90,7 +90,7 @@ public static partial class Actions
 
     private static object QbState()
     {
-        var component = QbMapComponent(Find.AnyPlayerHomeMap);
+        var component = QbMapComponent(Find.CurrentMap);
         var settings = Traverse.Create(component).Property("settings").GetValue();
         var kicks = new SortedDictionary<string, int>();
         var cooldown = AccessTools.TypeByName(QbNamespace + "_WorkGiver_ConstructFinishFrames");
