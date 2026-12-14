@@ -21,6 +21,9 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(PickUpAndDeliver));
         RegisterFixtures();
         RegisterReplaceStuff();
+        RegisterDefensivePositions();
+        RegisterQualityBuilder();
+        RegisterOneSpot();
     }
 
     static partial void RegisterFixtures();

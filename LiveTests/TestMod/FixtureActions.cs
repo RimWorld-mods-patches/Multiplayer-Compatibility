@@ -26,7 +26,34 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(GiveMinified));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnColonist));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(Injure));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(Teleport));
         RegisterBillFixtures();
+    }
+
+    /// <summary>
+    /// Moves a named pawn on every peer to the cell at an offset from where it stands, as if it had walked there. For
+    /// example {"thing": "alice", "dx": 3, "dz": 0}.
+    /// </summary>
+    [DebugAction(Category, "Live: teleport", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void TeleportRequest()
+    {
+        var request = Request();
+        var name = Str(request, "thing");
+        var pawn = NamedThing(name) as Pawn;
+        Require(pawn is { Spawned: true }, $"{name} is not a spawned pawn");
+        var cell = pawn.Position + new IntVec3(Int(request, "dx", 0), 0, Int(request, "dz", 0));
+        Require(cell.InBounds(pawn.Map) && cell.Standable(pawn.Map), $"{name} cannot stand at {cell}");
+        Teleport(name, cell.x, cell.z);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Teleport(string name, int x, int z)
+    {
+        RequireSynchronized("Moving a pawn must be synchronized");
+        var pawn = (Pawn)NamedThing(name);
+        pawn.Position = new IntVec3(x, 0, z);
+        pawn.Notify_Teleported(endCurrentJob: true, resetTweenedPos: true);
+        Emit("teleported", new { thing = name, cell = new[] { x, z } });
     }
 
     /// <summary>
