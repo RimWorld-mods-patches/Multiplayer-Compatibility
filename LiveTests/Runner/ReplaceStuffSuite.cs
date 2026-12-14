@@ -4,8 +4,8 @@ namespace LiveTests.Runner;
 
 /// <summary>
 /// Replace Stuff: the replace designator's chosen stuff, blueprints over fog and rock, bridge cancels, and settings
-/// carried over to a replacement. Compat has no patch for the mod. Multiplayer's catch-all designator sync worker
-/// rebuilds the designator through its constructor, which resets the stuff to wood; the fog fix reads the viewed map and
+/// carried over to a replacement. Compat sends the replace designator's stuff with each designation, as Multiplayer
+/// rebuilds the designator through its constructor, which resets the stuff to wood. The fog fix reads the viewed map and
 /// each player's blueprint-over-rock toggle inside the tick, the bridge cancel reads the local selection, and a storage
 /// replacement copies its settings through an unsaved scheduler.
 /// </summary>
@@ -45,8 +45,7 @@ internal sealed class ReplaceStuffSuite : CompatSuite
 
     protected override string Prefix => "RS";
 
-    // Compat has no patch for Replace Stuff, so it logs no initialization for it.
-    protected override string[] CompatFor => [];
+    protected override string[] CompatFor => ["memegoddess.replacestuff"];
 
     protected override bool ResyncAfterFailure => true;
 
@@ -65,8 +64,9 @@ internal sealed class ReplaceStuffSuite : CompatSuite
         ];
     }
 
-    // The designator's stuff is a private field Multiplayer's sync worker does not write: it builds a new designator,
-    // whose constructor resets the stuff to wood. A granite wall then gets a wood frame on both peers.
+    // The designator's stuff is a private field: Multiplayer builds a new designator for each synced designation, whose
+    // constructor resets the stuff to wood, so compat sends the field with the designation. Without it, a granite wall
+    // gets a wood frame on both peers.
     private async Task<JsonNode> ReplaceWithSteelAsync()
     {
         await host.InvokeAsync("pause", ct);
@@ -352,8 +352,8 @@ internal sealed class ReplaceStuffSuite : CompatSuite
 
     // A workbench rebuilt in another stuff is a replace frame: when it is done the old bench takes the new stuff and
     // keeps its bills, the same bill objects. A player does it with the replace designator: building a bench over a bench
-    // is refused, as their interaction spots overlap. The designator reaches the command as wood whatever the client
-    // picked (RS01), so the bench starts as steel and the client picks wood.
+    // is refused, as their interaction spots overlap. The bench starts as steel and the client picks wood, which a
+    // designator reset to its default (RS01) would also reach.
     private async Task<JsonNode> BenchBillsAsync()
     {
         await BuildSiteAsync("rs6 base", "rs6 bench", "TableButcher", "Steel", "rs6 builder", "WoodLog");
