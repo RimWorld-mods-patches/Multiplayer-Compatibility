@@ -8,7 +8,7 @@ namespace LiveTests.Runner;
 /// rebuilds the designator through its constructor, which resets the stuff to wood. Its fog fix reads the viewed map
 /// inside the tick, which compat makes the blueprint's map, and each player's blueprint-over-rock toggle, which compat
 /// sets to the mod's default for the re-check. The bridge cancel reads the local selection, which compat ignores in
-/// multiplayer, and a storage replacement copies its settings through an unsaved scheduler.
+/// multiplayer, and a storage replacement copies its settings through an unsaved scheduler, which compat makes at once.
 /// </summary>
 internal sealed class ReplaceStuffSuite : CompatSuite
 {
@@ -397,9 +397,9 @@ internal sealed class ReplaceStuffSuite : CompatSuite
         return await CheckShelfAsync("rs6 small", "the copy queued for the next tick never ran");
     }
 
-    // The copy waits for the next tick in a scheduler the game does not save. A join point made before that tick drops
-    // it: making the join point reloads the host's game too, so neither peer runs it and the shelf keeps the default
-    // settings on both.
+    // The copy waits for the next tick in a scheduler the game does not save; compat makes it at once in multiplayer.
+    // Without that, a join point made before that tick drops it: making the join point reloads the host's game too, so
+    // neither peer runs it and the shelf keeps the default settings on both.
     private async Task<JsonNode> ShelfRejoinAsync()
     {
         await host.RequestAsync("replace tag", "tagged", new JsonObject { ["tag"] = "LiveTestShelves", ["defs"] = new JsonArray("Shelf", "ShelfSmall") }, ct);

@@ -20,6 +20,10 @@ internal class ReplaceStuff
     private static Func<Thing, bool> _isUnderFog;
     private static AccessTools.FieldRef<bool> _blueprintOverRockField;
 
+    // Set while a frame completes in multiplayer, with the storage settings copies to make again after vanilla's own.
+    private static bool _completingFrame;
+    private static readonly List<(Building_Storage newStore, StorageSettings oldSettings)> _frameStorageCopies = [];
+
     // The loader passes the mod's content pack; this patch has no use for it.
     public ReplaceStuff(ModContentPack _)
     {
@@ -53,6 +57,19 @@ internal class ReplaceStuff
         var cancelAboveType = AccessTools.TypeByName("Replace_Stuff.PlaceBridges.CancelAboveBridges");
         MpCompat.harmony.Patch(MpMethodUtil.GetLambda(cancelAboveType, "CancelAbove", lambdaOrdinal: 0),
             transpiler: new HarmonyMethod(typeof(ReplaceStuff), nameof(IgnoreSelectionWhenCancelling)));
+
+        // A storage building that replaces another gets the old one's storage settings through the mod's TickScheduler,
+        // on the tick after it spawns, as a frame completing copies its own settings over the new building right after
+        // spawning it. The scheduler is not saved, so a join point made before that tick loses the copy on every peer.
+        // In multiplayer, copy at once, and once more after a completing frame's own copy; the mod's queued copy then
+        // repeats the same.
+        MpCompat.harmony.Patch(AccessTools.DeclaredMethod(
+                "Replace_Stuff.NewThing.NewThingReplacement:TransferStorageSettings"),
+            postfix: new HarmonyMethod(typeof(ReplaceStuff), nameof(CopyStorageSettingsNow)));
+        MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(Frame), nameof(Frame.CompleteConstruction)),
+            prefix: new HarmonyMethod(typeof(ReplaceStuff), nameof(PreCompleteConstruction)),
+            postfix: new HarmonyMethod(typeof(ReplaceStuff), nameof(PostCompleteConstruction)),
+            finalizer: new HarmonyMethod(typeof(ReplaceStuff), nameof(FinalizeCompleteConstruction)));
     }
 
     private static void SyncReplaceStuffDesignator(SyncWorker sync, ref Designator designator)
@@ -141,6 +158,36 @@ internal class ReplaceStuff
 
     private static bool IsSelectedOutsideMultiplayer(Selector selector, object obj)
         => !MP.IsInMultiplayer && selector.IsSelected(obj);
+
+    private static void CopyStorageSettingsNow(Thing n, Thing o)
+    {
+        if (!MP.IsInMultiplayer || n is not Building_Storage newStore || o is not Building_Storage oldStore)
+        {
+            return;
+        }
+
+        newStore.settings.CopyFrom(oldStore.settings);
+        if (_completingFrame)
+        {
+            _frameStorageCopies.Add((newStore, oldStore.settings));
+        }
+    }
+
+    private static void PreCompleteConstruction() => _completingFrame = MP.IsInMultiplayer;
+
+    private static void PostCompleteConstruction()
+    {
+        foreach (var (newStore, oldSettings) in _frameStorageCopies)
+        {
+            newStore.settings.CopyFrom(oldSettings);
+        }
+    }
+
+    private static void FinalizeCompleteConstruction()
+    {
+        _completingFrame = false;
+        _frameStorageCopies.Clear();
+    }
 
     private static bool IsUnderFogOnThingMap(Thing thing)
     {
