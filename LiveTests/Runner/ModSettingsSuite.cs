@@ -343,6 +343,12 @@ internal sealed class ModSettingsSuite : CompatSuite
         var item = $"set05{part} log";
         var destroyer = $"set05{part} destroyer";
         await host.InvokeAsync("pause", ct);
+        // The other part's log, damaged and still designated, would draw this part's destroyer to it first.
+        await host.RequestAsync("destroy", "destroyed", new JsonObject
+        {
+            ["names"] = new JsonArray("set05a log", "set05b log"), ["if_present"] = true,
+        }, ct);
+        // Earlier destroyers stop hauling, this part's is the only one.
         await host.RequestAsync("work off", "work_off", new JsonObject { ["work"] = "Hauling" }, ct);
         await Spawn((item, "WoodLog"));
         await host.RequestAsync("colonist", "spawned", new JsonObject
