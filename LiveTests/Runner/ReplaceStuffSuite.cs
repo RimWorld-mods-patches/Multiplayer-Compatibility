@@ -4,10 +4,11 @@ namespace LiveTests.Runner;
 
 /// <summary>
 /// Replace Stuff: the replace designator's chosen stuff, blueprints over fog and rock, bridge cancels, and settings
-/// carried over to a replacement. Compat has no patch for the mod. Multiplayer's catch-all designator sync worker
-/// rebuilds the designator through its constructor, which resets the stuff to wood; the fog fix reads the viewed map and
-/// each player's blueprint-over-rock toggle inside the tick, the bridge cancel reads the local selection, and a storage
-/// replacement copies its settings through an unsaved scheduler.
+/// carried over to a replacement. Compat sends the replace designator's stuff with each designation, as Multiplayer
+/// rebuilds the designator through its constructor, which resets the stuff to wood. Its fog fix reads the viewed map
+/// inside the tick, which compat makes the blueprint's map, and each player's blueprint-over-rock toggle, which compat
+/// sets to the mod's default for the re-check. The bridge cancel reads the local selection, which compat ignores in
+/// multiplayer, and a storage replacement copies its settings through an unsaved scheduler, which compat makes at once.
 /// </summary>
 internal sealed class ReplaceStuffSuite : CompatSuite
 {
@@ -45,8 +46,7 @@ internal sealed class ReplaceStuffSuite : CompatSuite
 
     protected override string Prefix => "RS";
 
-    // Compat has no patch for Replace Stuff, so it logs no initialization for it.
-    protected override string[] CompatFor => [];
+    protected override string[] CompatFor => ["memegoddess.replacestuff"];
 
     protected override bool ResyncAfterFailure => true;
 
@@ -65,8 +65,9 @@ internal sealed class ReplaceStuffSuite : CompatSuite
         ];
     }
 
-    // The designator's stuff is a private field Multiplayer's sync worker does not write: it builds a new designator,
-    // whose constructor resets the stuff to wood. A granite wall then gets a wood frame on both peers.
+    // The designator's stuff is a private field: Multiplayer builds a new designator for each synced designation, whose
+    // constructor resets the stuff to wood, so compat sends the field with the designation. Without it, a granite wall
+    // gets a wood frame on both peers.
     private async Task<JsonNode> ReplaceWithSteelAsync()
     {
         await host.InvokeAsync("pause", ct);
@@ -237,8 +238,8 @@ internal sealed class ReplaceStuffSuite : CompatSuite
     }
 
     // Replace Stuff re-checks a blueprint when its cell is unfogged, unless it is still under fog, which it reads on the
-    // viewed map. The host sees map A unfogged and destroys the blueprint over the hidden wall; the client looks at map B,
-    // fogged at the same cell, and keeps it.
+    // viewed map; compat makes it read the blueprint's map. Without that, the host sees map A unfogged and destroys the
+    // blueprint over the hidden wall, while the client looks at map B, fogged at the same cell, and keeps it.
     private async Task<JsonNode> FogWithSplitViewAsync()
     {
         await host.InvokeAsync("pause", ct);
@@ -257,12 +258,13 @@ internal sealed class ReplaceStuffSuite : CompatSuite
         }
     }
 
-    // The toggle is each player's own and Replace Stuff reads it inside the tick: the host, with it off, refuses the
-    // blueprint over rock and destroys it; the client, with it on, keeps it.
+    // The toggle is each player's own and Replace Stuff reads it inside the tick; compat re-checks with the mod's
+    // default, on, on every peer. Without that, the host, with it off, refuses the blueprint over rock and destroys it,
+    // while the client, with it on, keeps it.
     private async Task<JsonNode> FogWithTogglesAsync()
     {
         await MakePocketAsync("rs4 base", "rs4 blueprint", "Granite", "Wall", null);
-        // The fog check reads the viewed map: both peers must look at the home map, where the pocket is.
+        // Without compat the fog check reads the viewed map (RS03): both peers look at the home map, where the pocket is.
         await WaitPair(p => p.All(v => ((string?)v["view"] == "map")
             && ((int?)v["current_map"] == v["maps"]!.AsArray().Min(m => (int)m!["id"]!))), 15);
         await host.RequestAsync("set static", "set", new JsonObject { ["type"] = RockToggle, ["path"] = "blueprintOverRock", ["value"] = "false" }, ct);
@@ -277,7 +279,8 @@ internal sealed class ReplaceStuffSuite : CompatSuite
     }
 
     // Replace Stuff cancels what was planned above a bridge when the bridge is cancelled, unless the local player has it
-    // selected: the host keeps its selected wall blueprint, the client removes it.
+    // selected; compat ignores the selection in multiplayer. Without that, the host keeps its selected wall blueprint and
+    // the client removes it.
     private async Task<JsonNode> BridgeCancelAsync()
     {
         await host.InvokeAsync("pause", ct);
@@ -352,8 +355,8 @@ internal sealed class ReplaceStuffSuite : CompatSuite
 
     // A workbench rebuilt in another stuff is a replace frame: when it is done the old bench takes the new stuff and
     // keeps its bills, the same bill objects. A player does it with the replace designator: building a bench over a bench
-    // is refused, as their interaction spots overlap. The designator reaches the command as wood whatever the client
-    // picked (RS01), so the bench starts as steel and the client picks wood.
+    // is refused, as their interaction spots overlap. The bench starts as steel and the client picks wood, which a
+    // designator reset to its default (RS01) would also reach.
     private async Task<JsonNode> BenchBillsAsync()
     {
         await BuildSiteAsync("rs6 base", "rs6 bench", "TableButcher", "Steel", "rs6 builder", "WoodLog");
@@ -394,9 +397,9 @@ internal sealed class ReplaceStuffSuite : CompatSuite
         return await CheckShelfAsync("rs6 small", "the copy queued for the next tick never ran");
     }
 
-    // The copy waits for the next tick in a scheduler the game does not save. A join point made before that tick drops
-    // it: making the join point reloads the host's game too, so neither peer runs it and the shelf keeps the default
-    // settings on both.
+    // The copy waits for the next tick in a scheduler the game does not save; compat makes it at once in multiplayer.
+    // Without that, a join point made before that tick drops it: making the join point reloads the host's game too, so
+    // neither peer runs it and the shelf keeps the default settings on both.
     private async Task<JsonNode> ShelfRejoinAsync()
     {
         await host.RequestAsync("replace tag", "tagged", new JsonObject { ["tag"] = "LiveTestShelves", ["defs"] = new JsonArray("Shelf", "ShelfSmall") }, ct);
