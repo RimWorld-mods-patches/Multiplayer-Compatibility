@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 
 namespace LiveTests.Runner;
 
@@ -7,32 +8,105 @@ namespace LiveTests.Runner;
 /// Multiplayer's config sync at the join, so after its restart each setting's effect is equal on both peers (part a of a
 /// case). A change mid-game reaches only the peer that makes it, so the effect then differs (part b): Multiplayer syncs
 /// settings only at the join, and the expected fix is a warning, or holding the change until a restart.
+/// Every part a runs first, right after the join, while the client still plays by the settings it took there. After
+/// each case the client's own settings files are made the host's again, so a client that restarts, as the warm join
+/// after a failed case or a part b does, joins without a mismatch.
 /// </summary>
 internal sealed class ModSettingsSuite : CompatSuite
 {
+    private const string RealisticRooms = "lucifer.realisticrooms";
     private const string Stonecutting = "scherub.stonecuttingextended";
+    private const string FullArmor = "stevezero.fullarmorhandsfeet";
+    private const string DestroyItem = "garwel.destroyitem";
+    private const string TradingSpot = "tradingpost.programmerlily.com";
+    private const string TreatDyingFirst = "dogard.treatdyingfirst";
+    private const string CookSpoilingFirst = "dogard.cookspoilingfirst";
+    private const string CommonSense = "avilmask.commonsense";
+    private const string XmlExtensions = "imranfish.xmlextensions";
+    private const string ChemfuelXp = "kattalisk.chemfuelproductionxp";
+    private const string Landforms = "m00nl1ght.geologicallandforms";
 
     // Stonecutting Extended writes its skill into every Make_StoneBlocks recipe, the vanilla granite one among them.
     private const string GraniteBlocks = "Make_StoneBlocksGranite";
+
+    // A 5x5 bedroom with a bed scores 23 x 1.4 + 2 x 0.5 = 33.2 space: "somewhat spacious" from Realistic Rooms' 28.5,
+    // "average-sized" below the client's 40.
+    private const float SpaciousFrom = 40f;
+    private const string SomewhatSpacious = "somewhat spacious";
+
+    // Full Armor makes armor that covers the arms cover the hands too; the client's override takes them off marine armor.
+    private const string MarineArmor = "Apparel_PowerArmor";
+
+    // Chemfuel Production Gives XP's XML Extensions setting, which its patches write into the chemfuel recipes at startup.
+    private const string ChemfuelRecipe = "Make_ChemfuelFromWood";
+    private const string ChemfuelXmlMod = "CFGrantsXP";
+    private const string ChemfuelKey = "refiningSkillLearnFactor";
+    private const string ChemfuelFactor = "0.2";
+
+    // Wall-clock seconds a case lets a worker reach its job at normal speed.
+    private const int WorkSeconds = 180;
+
+    // Every landform Geological Landforms 1.7 gives world tiles, all disabled in the client's settings for SET12a.
+    private static readonly string[] AllLandforms =
+    [
+        "Archipelago", "Atoll", "Badlands", "Caldera", "Canyon", "CaveEntrance", "Cirque", "Cliff", "CliffAndCoast", "CliffCorner",
+        "Coast", "CoastCorner", "CoastalIsland", "Cove", "CoveWithIsland", "Crater", "DesertPlateau", "DryLake", "Fjord", "Glacier",
+        "Gorge", "IceOasis", "Island", "Lake", "LakeWithIsland", "Landbridge", "LoneMountain", "Oasis", "Peninsula", "Rift", "River",
+        "RiverConfluence", "RiverDelta", "RiverIsland", "RiverSource", "RiverTerrain", "SecludedCove", "SecludedValley", "Sinkhole",
+        "Skerry", "SurfaceCave", "SwampHill", "Tombolo", "Valley",
+    ];
 
     public static readonly SuiteDefinition Definition = MultiplayerSuite.Define(
         "mod-settings",
         "Simulation settings sync at the join, and differ after a mid-game change",
         [
+            // XML Extensions loads before the mod whose setting it keeps.
+            new(XmlExtensions, "XML Extensions", "https://steamcommunity.com/sharedfiles/filedetails/?id=2574315206"),
+            new(Landforms, "Geological Landforms", "https://steamcommunity.com/sharedfiles/filedetails/?id=2773943594"),
+            // These list RimWorld 1.6 at most; the game loads them as it does on the player's list.
+            new(RealisticRooms, "Realistic Rooms Rewritten", "https://steamcommunity.com/sharedfiles/filedetails/?id=2558042766",
+                AnyGameVersion: true),
             new(Stonecutting, "Stonecutting Extended", "https://steamcommunity.com/sharedfiles/filedetails/?id=2571676542"),
+            new(FullArmor, "Full Armor - Hands and Feet", "https://steamcommunity.com/sharedfiles/filedetails/?id=3530977354"),
+            new(DestroyItem, "Destroy Item", "https://steamcommunity.com/sharedfiles/filedetails/?id=2423311270"),
+            new(TradingSpot, "[PL] Trading Spot", "https://steamcommunity.com/sharedfiles/filedetails/?id=3507108484",
+                AnyGameVersion: true),
+            new(TreatDyingFirst, "Treat Dying First", "https://steamcommunity.com/sharedfiles/filedetails/?id=3636672522",
+                AnyGameVersion: true),
+            new(CookSpoilingFirst, "Cook Spoiling First", "https://steamcommunity.com/sharedfiles/filedetails/?id=3613496333",
+                AnyGameVersion: true),
+            new(CommonSense, "Common Sense", "https://steamcommunity.com/sharedfiles/filedetails/?id=1561769193"),
+            new(ChemfuelXp, "Chemfuel Production Gives XP", "https://steamcommunity.com/sharedfiles/filedetails/?id=3539076000",
+                AnyGameVersion: true),
             Compat,
         ],
         (h, c, t) => new ModSettingsSuite(h, c, t),
+        // The client's own settings at start, each unlike the default the host keeps: what part a of each case takes
+        // back at the join. Geological Landforms' are given at SET12a's own join, as they change every world tile.
         new Dictionary<string, string>
         {
-            [Stonecutting] = """
-                <SettingsBlock>
-                  <ModSettings Class="StonecuttingExtended.Settings.StonecuttingSettings">
-                    <UsedSkill>Art</UsedSkill>
-                  </ModSettings>
-                </SettingsBlock>
-                """,
+            [RealisticRooms + ":RealisticRoomsMod"] = Settings("RealisticRoomsRewritten.RealisticRoomsSettings",
+                new XElement("minSpaceSomewhatSpacious", SpaciousFrom)),
+            [Stonecutting] = Settings("StonecuttingExtended.Settings.StonecuttingSettings", new XElement("UsedSkill", "Art")),
+            [FullArmor + ":FullArmor"] = Settings("FullArmor.FullArmorSettingsData", new XElement("apparelOverrides",
+                new XElement("li", new XElement("apparelDef", MarineArmor), new XElement("coversHands", "False"),
+                    new XElement("coversFeet", "True")))),
+            [DestroyItem + ":DestroyItemMod"] = Settings("DestroyItem.Settings", new XElement("instantDestruction", "True")),
+            [TradingSpot + ":SettingsController"] = Settings("TradingSpot.Settings",
+                new XElement("TradingSpot.VisitorsGotoTradeSpot", "False")),
+            [TreatDyingFirst + ":TreatDyingFirstMod"] = Settings("TreatDyingFirst.TreatDyingFirstSettings",
+                new XElement("modEnabled", "False")),
+            [CookSpoilingFirst + ":CookSpoilingFirstMod"] = Settings("CookSpoilingFirst.CookSpoilingFirstSettings",
+                new XElement("restrictToHomeZone", "False")),
+            [CommonSense + ":CommonSense"] = Settings("CommonSense.Settings", new XElement("separate_meals", "False")),
+            [XmlExtensions + ":XmlMod"] = Settings("XmlExtensions.XmlModBaseSettings", new XElement("dataDict",
+                new XElement("keys", new XElement("li", $"{ChemfuelXmlMod};{ChemfuelKey}")), new XElement("values", new XElement("li", "1")))),
         });
+
+    // The fixtures a case's part a and part b share, built once.
+    private readonly HashSet<string> _built = [];
+
+    private Dictionary<string, byte[]>? _hostConfigs;
 
     public ModSettingsSuite(Peer hostPeer, Peer clientPeer, CancellationToken token)
         : base(hostPeer, clientPeer, token)
@@ -49,30 +123,137 @@ internal sealed class ModSettingsSuite : CompatSuite
 
     protected override IEnumerable<ModCase> ModCases()
     {
+        // The ticket's cases have two parts each; they are two cases here, every part a first. SET01 and SET06 are
+        // RIMW-110's.
         return
         [
-            // The ticket's SET03 has two parts; they are two cases here.
-            new("SET03a", "Stonecutting Extended's skill, Artistic on the client at start, is the host's Crafting after config sync", StonecuttingAtJoinAsync),
-            new("SET03b", "Client sets Stonecutting Extended's skill to Artistic mid-game; the stone block recipe's skill agrees", StonecuttingMidGameAsync),
+            new("SET02a", "Realistic Rooms' space stages, the client's at start, are the host's after config sync: a 5x5 bedroom's stage agrees",
+                () => AtJoinAsync(RealisticRooms, () => RoomStageAsync(false))),
+            new("SET03a", "Stonecutting Extended's skill, Artistic on the client at start, is the host's Crafting after config sync",
+                () => AtJoinAsync(Stonecutting, () => WaitRecipeSkillAsync("Crafting"))),
+            new("SET04a", "Full Armor's override, marine armor without hands on the client at start, is the host's after config sync",
+                () => AtJoinAsync(FullArmor, () => ArmorHandsAsync(false))),
+            new("SET05a", "Destroy Item's instant destruction, on for the client at start, is the host's after config sync: the item's hit points agree",
+                () => AtJoinAsync(DestroyItem, () => DestroyAsync("a", false))),
+            new("SET07a", "Trading Spot's visitors setting, off for the client at start, is the host's after config sync: the visitors' chill spot agrees",
+                () => AtJoinAsync(TradingSpot, () => VisitorsAsync("a", false))),
+            new("SET08a", "Treat Dying First, off for the client at start, is the host's after config sync: the doctor's first patient agrees",
+                () => AtJoinAsync(TreatDyingFirst, () => FirstPatientAsync("a", false))),
+            new("SET09a", "Cook Spoiling First's home-zone limit, off for the client at start, is the host's after config sync: the cook's pick agrees",
+                () => AtJoinAsync(CookSpoilingFirst, () => CookPickAsync("a", false))),
+            new("SET10a", "Common Sense's separate meals, off for the client at start, is the host's after config sync: the meals stack alike",
+                () => AtJoinAsync(CommonSense, () => MealsAsync("a", false))),
+            new("SET11a", "Chemfuel Production XP's learn factor, 1 on the client at start, is the host's after config sync",
+                () => AtJoinAsync(XmlExtensions, () => ChemfuelFactorAsync())),
+            new("SET02b", "Client raises Realistic Rooms' somewhat-spacious threshold mid-game; the 5x5 bedroom's space stage agrees",
+                () => MidGameAsync(() => RoomStageAsync(true))),
+            new("SET03b", "Client sets Stonecutting Extended's skill to Artistic mid-game; the stone block recipe's skill agrees",
+                () => MidGameAsync(StonecuttingMidGameAsync)),
+            new("SET04b", "Client takes the hands off marine armor in Full Armor mid-game; the armor's body part groups agree",
+                () => MidGameAsync(() => ArmorHandsAsync(true))),
+            new("SET05b", "Client turns on Destroy Item's instant destruction mid-game; the item's hit points after the job's first 60 ticks agree",
+                () => MidGameAsync(() => DestroyAsync("b", true))),
+            new("SET07b", "Client turns off Trading Spot's visitors setting mid-game; a visitor lord's chill spot agrees",
+                () => MidGameAsync(() => VisitorsAsync("b", true))),
+            new("SET08b", "Client turns off Treat Dying First mid-game; the doctor's first patient agrees",
+                () => MidGameAsync(() => FirstPatientAsync("b", true))),
+            new("SET09b", "Client turns off Cook Spoiling First's home-zone limit mid-game; the cook's pick agrees",
+                () => MidGameAsync(() => CookPickAsync("b", true))),
+            new("SET10b", "Client turns off Common Sense's separate meals mid-game; a meal put down on a human-meat meal stacks alike",
+                () => MidGameAsync(() => MealsAsync("b", true))),
+            new("SET11b", "Client sets Chemfuel Production XP's learn factor mid-game and restarts; the recipe's learn factor agrees",
+                () => MidGameAsync(ChemfuelRestartAsync)),
+            new("SET12a", "Geological Landforms with every landform disabled on the returning client takes the host's at the join: a new map's landform agrees",
+                () => MidGameAsync(LandformsAtJoinAsync)),
+            new("SET12b", "Client disables every Geological Landforms landform mid-game; the landforms of a new map and of SET12a's map agree",
+                () => MidGameAsync(LandformsMidGameAsync)),
         ];
     }
 
-    private async Task<JsonNode> StonecuttingAtJoinAsync()
+    // Part a: the mod's settings differed at the join, and the client took the host's. The client's settings files are
+    // then the host's, so a warm join after a failure meets no mismatch.
+    private async Task<JsonNode> AtJoinAsync(string mod, Func<Task<JsonNode>> check)
     {
-        var differing = JoinEvidence()["join_configs"]?["differing"]?.AsArray().Select(d => (string?)d).ToList() ?? [];
-        if (!differing.Any(d => d?.StartsWith(Stonecutting + "/", StringComparison.OrdinalIgnoreCase) == true))
+        try
         {
-            throw new CaseFailure("The client's Stonecutting Extended settings did not differ from the host's at the join: "
-                + string.Join(", ", differing));
+            var differing = JoinEvidence()["join_configs"]?["differing"]?.AsArray().Select(d => (string?)d).ToList() ?? [];
+            if (!differing.Any(d => d?.StartsWith(mod + "/", StringComparison.OrdinalIgnoreCase) == true))
+            {
+                throw new CaseFailure($"The client's {mod} settings did not differ from the host's at the join: " + string.Join(", ", differing));
+            }
+
+            return new JsonObject { ["differing_at_join"] = new JsonArray(differing.Select(d => (JsonNode?)d).ToArray()), ["check"] = await check() };
         }
-        return await WaitRecipeSkillAsync("Crafting");
+        finally
+        {
+            MatchClientConfigsToHost();
+        }
     }
 
-    private async Task<JsonNode> StonecuttingMidGameAsync()
+    // Part b: the client changes a setting mid-game. Afterwards its settings files are the host's again, and a client
+    // still playing by the change is brought back by a warm join, so the next case starts from the host's settings.
+    private async Task<JsonNode> MidGameAsync(Func<Task<JsonNode>> change)
     {
-        var set = await SetSetting(client, Stonecutting, "usedSkill", "Art");
-        var state = await WaitRecipeSkillAsync("Artistic");
-        return new JsonObject { ["set"] = set.DeepClone(), ["state"] = state };
+        try
+        {
+            var evidence = await change();
+            MatchClientConfigsToHost();
+            await ResyncClientAsync();
+            return evidence;
+        }
+        finally
+        {
+            MatchClientConfigsToHost();
+        }
+    }
+
+    /// <summary>
+    /// Gives the client's own Config folder the settings files of the suite's mods the host had when it began hosting,
+    /// byte for byte, and no other: what a client game reads when it restarts without taking the host's settings, so it
+    /// then joins without a mismatch. Multiplayer's server sends the settings it read when hosting began, so a file the
+    /// host's game writes later, as SET08 does, is left out.
+    /// </summary>
+    private void MatchClientConfigsToHost()
+    {
+        var clientConfig = Path.Combine(client.Profile, "Config");
+        foreach (var pattern in SettingsPatterns())
+        {
+            foreach (var stale in Directory.GetFiles(clientConfig, pattern))
+            {
+                File.Delete(stale);
+            }
+        }
+
+        foreach (var (name, contents) in HostConfigs())
+        {
+            File.WriteAllBytes(Path.Combine(clientConfig, name), contents);
+        }
+    }
+
+    // The host's settings files of the suite's mods, read the first time they are needed: by then the host hosts, and no
+    // case has changed its settings yet.
+    private Dictionary<string, byte[]> HostConfigs()
+    {
+        if (_hostConfigs == null)
+        {
+            var hostConfig = Path.Combine(host.Profile, "Config");
+            _hostConfigs = SettingsPatterns()
+                .SelectMany(p => Directory.GetFiles(hostConfig, p))
+                .ToDictionary(Path.GetFileName, File.ReadAllBytes)!;
+        }
+
+        return _hostConfigs;
+    }
+
+    private IEnumerable<string> SettingsPatterns()
+    {
+        foreach (var mod in Definition.Mods.Where(m => m.PackageId != Multiplayer.PackageId))
+        {
+            if (client.ModFolders.TryGetValue(mod.PackageId.ToLowerInvariant(), out var folder))
+            {
+                yield return $"Mod_{folder.Loaded}_*.xml";
+            }
+        }
     }
 
     // The join case's evidence, which holds Multiplayer's comparison of the settings.
@@ -82,14 +263,404 @@ internal sealed class ModSettingsSuite : CompatSuite
             ?? throw new CaseFailure("The join case reported no config comparison");
     }
 
+    private static string Settings(string type, params XElement[] fields)
+    {
+        return new XElement("SettingsBlock", new XElement("ModSettings", new XAttribute("Class", type), fields)).ToString();
+    }
+
+    // SET02: a 5x5 bedroom, and its space stage under Realistic Rooms' thresholds, which its settings window writes into
+    // the Space room stat each time it draws.
+    private async Task<JsonNode> RoomStageAsync(bool midGame)
+    {
+        const string Bed = "set02 bed";
+        if (_built.Add(Bed))
+        {
+            await host.RequestAsync("spawn stuffed", "spawned", new JsonObject
+            {
+                ["name"] = Bed, ["def"] = "Bed", ["stuff"] = "WoodLog", ["platform"] = 5,
+            }, ct);
+            await host.RequestAsync("room", "room_built", new JsonObject { ["around"] = Bed, ["radius"] = 2 }, ct);
+            await WaitInspect(i => Spawned(i, Bed));
+        }
+
+        var set = midGame ? await SetSetting(client, RealisticRooms, "minSpaceSomewhatSpacious", SpaciousFrom, window: true) : null;
+        await host.InvokeAsync("pause", ct);
+        var state = new JsonObject { ["rooms"] = new JsonArray(Bed) };
+        var pair = await WaitState(state, s => (string?)s["rooms"]?[Bed]?["space_stage"] == SomewhatSpacious);
+        return new JsonObject { ["set"] = set?.DeepClone(), ["state"] = Arr(pair) };
+    }
+
+    private async Task<JsonNode> StonecuttingMidGameAsync()
+    {
+        var set = await SetSetting(client, Stonecutting, "usedSkill", "Art");
+        var state = await WaitRecipeSkillAsync("Artistic");
+        return new JsonObject { ["set"] = set.DeepClone(), ["state"] = state };
+    }
+
     private async Task<JsonNode> WaitRecipeSkillAsync(string skill)
     {
         await host.InvokeAsync("pause", ct);
-        var request = new JsonObject
-        {
-            ["defs"] = new JsonArray(new JsonObject { ["def"] = "RecipeDef", ["name"] = GraniteBlocks, ["fields"] = new JsonArray("workSkill") }),
-        };
+        var request = DefRequest("RecipeDef", GraniteBlocks, "workSkill");
         var pair = await WaitState(request, s => (string?)s["defs"]?[$"RecipeDef/{GraniteBlocks}"]?["workSkill"] == skill);
         return Arr(pair);
+    }
+
+    // SET04: Full Armor adds the hands to armor covering the arms once, at startup, from its overrides.
+    private async Task<JsonNode> ArmorHandsAsync(bool midGame)
+    {
+        JsonObject? call = null, setting = null;
+        if (midGame)
+        {
+            call = await client.RequestAsync("mod call", "mod_called", new JsonObject
+            {
+                ["mod"] = FullArmor, ["method"] = "ApplySettingsItem", ["args"] = new JsonArray(MarineArmor, "false", "true"), ["write"] = true,
+            }, ct);
+            // Read back, so the evidence shows the client's setting changed: (hands, feet).
+            setting = await client.RequestAsync("mod call", "mod_called", new JsonObject
+            {
+                ["mod"] = FullArmor, ["method"] = "GetSettingWithOverride", ["args"] = new JsonArray(MarineArmor),
+            }, ct);
+            if ((string?)setting["result"] != "(False, True)")
+            {
+                throw new CaseFailure($"The client's Full Armor setting for {MarineArmor} is {setting["result"]}, not (False, True)");
+            }
+        }
+
+        await host.InvokeAsync("pause", ct);
+        var key = $"ThingDef/{MarineArmor}/apparel.bodyPartGroups";
+        var request = new JsonObject
+        {
+            ["def_lists"] = new JsonArray(new JsonObject { ["def"] = "ThingDef", ["name"] = MarineArmor, ["field"] = "apparel.bodyPartGroups" }),
+        };
+        var pair = await WaitState(request, s => ((string?)s["def_lists"]?[key])?.Split(", ").Contains("Hands") == true);
+        return new JsonObject { ["call"] = call?.DeepClone(), ["setting"] = setting?.DeepClone(), ["state"] = Arr(pair) };
+    }
+
+    // SET05: a hauler destroys a designated item; each 60 ticks of the job it either damages the item, or with instant
+    // destruction destroys it. Compared after the job's first such tick.
+    private async Task<JsonNode> DestroyAsync(string part, bool midGame)
+    {
+        var item = $"set05{part} log";
+        var destroyer = $"set05{part} destroyer";
+        await host.InvokeAsync("pause", ct);
+        await host.RequestAsync("work off", "work_off", new JsonObject { ["work"] = "Hauling" }, ct);
+        await Spawn((item, "WoodLog"));
+        await host.RequestAsync("colonist", "spawned", new JsonObject
+        {
+            ["name"] = destroyer, ["near"] = item, ["work"] = new JsonArray("Hauling"), ["only"] = true, ["joy"] = 1,
+        }, ct);
+        await Designate(host, "DestroyItem.Designator_DestroyItem", at: item);
+        var before = await WaitInspect(i => Spawned(i, destroyer));
+        var start = Health(before[0], item) ?? throw new CaseFailure($"{item} has no hit points");
+        var set = midGame ? await SetSetting(client, DestroyItem, "instantDestruction", true) : null;
+        JsonObject[] running, after;
+        try
+        {
+            running = await RunUntil(i => !Spawned(i, item) || (Health(i, item) < start), timeoutSeconds: WorkSeconds);
+            after = await WaitInspect();
+        }
+        catch (Exception e) when (e is CaseFailure or TimeoutException)
+        {
+            // A desync stops the comparison; name what each peer did to the item.
+            var seen = new List<string>();
+            foreach (var peer in Peers)
+            {
+                var own = await peer.RequestAsync("inspect", "inspected", new JsonObject(), ct);
+                seen.Add(Spawned(own, item) ? $"{peer.Role}: {item} at {Health(own, item)} of {start} hit points" : $"{peer.Role}: {item} destroyed");
+            }
+
+            throw new CaseFailure($"{e.Message}; {string.Join(", ", seen)}");
+        }
+
+        if (!Spawned(after[0], item))
+        {
+            throw new CaseFailure($"The host destroyed {item} at once: instant destruction is on there");
+        }
+
+        return new JsonObject
+        {
+            ["set"] = set?.DeepClone(), ["start_hit_points"] = start, ["hit_points"] = Health(after[0], item), ["running"] = Arr(running),
+        };
+    }
+
+    private static int? Health(JsonObject inspected, string name)
+    {
+        var saved = (string?)inspected["things"]?[name]?["saved"];
+        return saved == null || !int.TryParse(Value(XElement.Parse(saved), "health"), out var health) ? null : health;
+    }
+
+    // SET07: a trading spot points visitor lords at itself every 60 ticks, while its setting is on.
+    private async Task<JsonNode> VisitorsAsync(string part, bool midGame)
+    {
+        var spot = $"set07{part} spot";
+        var visitor = $"set07{part} visitor";
+        await host.InvokeAsync("pause", ct);
+        // A new spot destroys any other, so the case's is the only one.
+        await host.RequestAsync("remove buildings", "buildings_removed", new JsonObject { ["def"] = "TradingSpot" }, ct);
+        await Spawn((spot, "TradingSpot"));
+        var cell = ReadValue(new JsonObject { ["reads"] = await ReadAsync(host, [(spot, "Position")]) }, spot, "Position");
+        var set = midGame ? await SetSetting(client, TradingSpot, "VisitorsGoToTradeSpot", false) : null;
+        await host.RequestAsync("visitor", "spawned", new JsonObject { ["name"] = visitor, ["near"] = spot, ["distance"] = 15 }, ct);
+        var state = new JsonObject { ["lords"] = new JsonArray(visitor) };
+        var pair = await NamingDivergenceAsync(state, async () =>
+        {
+            var moved = await RunUntilStateAsync(state, r => (string?)r["lords"]?[visitor]?["chill_spot"] == cell, 60);
+            // Two of the spot's 60-tick rounds more, so a peer that moves the lord later has done it too.
+            var tick = (int)moved["tick"]!;
+            await RunUntilStateAsync(state, r => (int)r["tick"]! >= (tick + 120), 60);
+            return await WaitPeersAsync(state, []);
+        });
+        return new JsonObject { ["spot"] = cell, ["set"] = set?.DeepClone(), ["state"] = Arr(pair) };
+    }
+
+    // SET08: a doctor and two downed, bleeding player animals: one near with a light cut, one dying further away. Treat
+    // Dying First orders the tend work giver's patients, animals only with "include pets", set on both peers here.
+    private async Task<JsonNode> FirstPatientAsync(string part, bool midGame)
+    {
+        var spot = $"set08{part} spot";
+        var doctor = $"set08{part} doctor";
+        var near = $"set08{part} near";
+        var dying = $"set08{part} dying";
+        await host.InvokeAsync("pause", ct);
+        foreach (var peer in Peers)
+        {
+            await SetSetting(peer, TreatDyingFirst, "includePets", true);
+        }
+
+        await host.RequestAsync("work off", "work_off", new JsonObject { ["work"] = "Doctor" }, ct);
+        await Spawn((spot, "SleepingSpot"));
+        await host.RequestAsync("colonist", "spawned", new JsonObject
+        {
+            ["name"] = doctor, ["near"] = spot, ["work"] = new JsonArray("Doctor"), ["only"] = true, ["joy"] = 1,
+        }, ct);
+        await host.RequestAsync("player animal", "spawned", new JsonObject
+        {
+            ["name"] = near, ["kind"] = "Husky", ["near"] = doctor, ["distance"] = 3, ["cut"] = 3,
+        }, ct);
+        await host.RequestAsync("player animal", "spawned", new JsonObject
+        {
+            ["name"] = dying, ["kind"] = "Husky", ["near"] = doctor, ["distance"] = 12, ["cut"] = 18,
+        }, ct);
+        await WaitInspect(i => Spawned(i, doctor) && Spawned(i, near) && Spawned(i, dying));
+        var set = midGame ? await SetSetting(client, TreatDyingFirst, "modEnabled", false) : null;
+        var state = new JsonObject { ["jobs"] = new JsonArray(doctor) };
+        var (tending, pair) = await NamingDivergenceAsync(state, async () =>
+        {
+            var first = await RunUntilStateAsync(state, r => (string?)r["jobs"]?[doctor]?["def"] == "TendPatient", WorkSeconds);
+            return (first, await WaitPeersAsync(state, []));
+        });
+        return new JsonObject
+        {
+            ["first_patient"] = (string?)tending["jobs"]?[doctor]?["targets"]?[0], ["set"] = set?.DeepClone(), ["state"] = Arr(pair),
+        };
+    }
+
+    // SET09: a cook's bill takes potatoes. Fresh ones lie near the stove in the home area, ones that rot sooner lie
+    // further away outside it: Cook Spoiling First picks those only without its home-zone limit.
+    private async Task<JsonNode> CookPickAsync(string part, bool midGame)
+    {
+        var stove = $"set09{part} stove";
+        var cook = $"set09{part} cook";
+        var near = $"set09{part} near";
+        var far = $"set09{part} far";
+        await host.InvokeAsync("pause", ct);
+        // Common Sense also makes cooks prefer food that rots sooner, wherever it lies; off on both peers, the pick is
+        // Cook Spoiling First's alone.
+        foreach (var peer in Peers)
+        {
+            await SetSetting(peer, CommonSense, "prefer_spoiling_ingredients", false);
+        }
+
+        await host.RequestAsync("destroy", "destroyed", new JsonObject
+        {
+            ["names"] = new JsonArray(), ["if_present"] = true, ["defs"] = new JsonArray("RawPotatoes"),
+        }, ct);
+        // A stove spawned while paused gets power once the game runs; unpowered, it offers its cook no job.
+        await SpawnPowered((stove, "ElectricStove"));
+        await host.InvokeAsync("resume", ct);
+        await WaitPeersAsync(null, [(stove, "PowerComp.PowerOn")], r => ReadValue(r, stove, "PowerComp.PowerOn") == "True", 60);
+        await host.InvokeAsync("pause", ct);
+        await host.RequestAsync("colonist", "spawned", new JsonObject
+        {
+            ["name"] = cook, ["near"] = stove, ["work"] = new JsonArray("Cooking"), ["only"] = true, ["joy"] = 1,
+        }, ct);
+        await SpawnRottingAsync(near, stove, 2, 0f);
+        await SpawnRottingAsync(far, stove, 10, 0.5f);
+        await host.RequestAsync("home", "home_set", new JsonObject { ["at"] = far, ["home"] = false }, ct);
+        await host.RequestAsync("add bill", "bill_added", new JsonObject
+        {
+            ["on"] = stove, ["recipe"] = "CookMealSimple", ["pawn"] = cook, ["only"] = "RawPotatoes",
+        }, ct);
+        await WaitInspect(i => Spawned(i, cook));
+        var set = midGame ? await SetSetting(client, CookSpoilingFirst, "restrictToHomeZone", false) : null;
+        var homeState = new JsonObject { ["home"] = new JsonArray(near, far) };
+        var before = (await WaitPeersAsync(homeState, []))[0];
+        var state = new JsonObject { ["jobs"] = new JsonArray(cook) };
+        var (picked, pair) = await NamingDivergenceAsync(state, async () =>
+        {
+            var first = await RunUntilStateAsync(state, r => Pick(r, cook, stove) != null, WorkSeconds);
+            return (first, await WaitPeersAsync(state, []));
+        });
+        // The pick names the part of a stack the cook already carries, when it carries one, so only "far" is refused.
+        var pick = Pick(picked, cook, stove);
+        if (pick == far)
+        {
+            throw new CaseFailure($"The host's cook picked {far}, which the host's home-zone limit should exclude; in the home "
+                + $"area before the run: {before["state"]?["home"]?.ToJsonString()}");
+        }
+
+        return new JsonObject { ["pick"] = pick, ["set"] = set?.DeepClone(), ["state"] = Arr(pair) };
+    }
+
+    private async Task SpawnRottingAsync(string name, string near, int distance, float rot)
+    {
+        await host.RequestAsync("spawn rotting", "spawned", new JsonObject
+        {
+            ["name"] = name, ["near"] = near, ["distance"] = distance, ["rot"] = rot, ["def"] = "RawPotatoes", ["count"] = 20,
+        }, ct);
+        await WaitInspect(i => Spawned(i, name));
+    }
+
+    // The first ingredient of the worker's bill job at the station: still queued, or the one it carries now.
+    private static string? Pick(JsonObject report, string worker, string station)
+    {
+        var job = (report["state"] ?? report)["jobs"]?[worker];
+        if (((string?)job?["def"] != "DoBill") || ((string?)job?["targets"]?[0] != station))
+        {
+            return null;
+        }
+
+        var queued = (job?["queue_b"] as JsonArray)?.FirstOrDefault();
+        return (string?)queued ?? (string?)(job?["targets"] as JsonArray)?.ElementAtOrDefault(1);
+    }
+
+    // SET10: a fine meal is put down on a fine meal cooked with human meat, as a hauler puts one down. Common Sense keeps
+    // meals of different kinds apart; RimWorld's own merge rules keep human meat apart too.
+    private async Task<JsonNode> MealsAsync(string part, bool midGame)
+    {
+        var spot = $"set10{part} spot";
+        var first = $"set10{part} meal a";
+        var second = $"set10{part} meal b";
+        await host.InvokeAsync("pause", ct);
+        await Spawn((spot, "SleepingSpot"));
+        await host.RequestAsync("meal", "meal_placed", new JsonObject
+        {
+            ["name"] = first, ["def"] = "MealFine", ["ingredients"] = "Meat_Human,RawPotatoes", ["near"] = spot, ["distance"] = 3,
+        }, ct);
+        await WaitInspect(i => Spawned(i, first));
+        var set = midGame ? await SetSetting(client, CommonSense, "separate_meals", false) : null;
+        var placed = await host.RequestAsync("meal", "meal_placed", new JsonObject
+        {
+            ["name"] = second, ["def"] = "MealFine", ["ingredients"] = "Meat_Cow,RawPotatoes", ["onto"] = first,
+        }, ct);
+        var pair = await WaitInspect(i => Spawned(i, first), ["MealFine"]);
+        return new JsonObject { ["set"] = set?.DeepClone(), ["placed"] = placed.DeepClone(), ["meals"] = Arr(pair) };
+    }
+
+    // SET11a: XML Extensions patched the chemfuel recipe with the setting each game read at startup.
+    private async Task<JsonNode> ChemfuelFactorAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        return Arr(await WaitChemfuelFactorAsync());
+    }
+
+    // SET11b: the setting takes effect only when the game starts again. The client changes it in a game that plays by
+    // its own settings files, so the change lands there; nothing changes until it restarts, and when it does it joins
+    // again and Multiplayer offers it the host's settings, which it takes.
+    private async Task<JsonNode> ChemfuelRestartAsync()
+    {
+        MatchClientConfigsToHost();
+        var own = await WarmJoinAsync(ConfigSync.Decline);
+        var set = await XmlSetting(client, ChemfuelXmlMod, ChemfuelKey, "1");
+        var midGame = await WaitChemfuelFactorAsync();
+        var join = await WarmJoinAsync(ConfigSync.Accept);
+        var differing = join["join_configs"]?["differing"]?.AsArray().Select(d => (string?)d).ToList() ?? [];
+        if (!differing.Any(d => d?.StartsWith(XmlExtensions + "/", StringComparison.OrdinalIgnoreCase) == true))
+        {
+            throw new CaseFailure("The restarted client's XML Extensions settings did not differ from the host's at the join: "
+                + string.Join(", ", differing));
+        }
+
+        var after = await WaitChemfuelFactorAsync();
+        return new JsonObject
+        {
+            ["own_configs_join"] = own, ["set"] = set.DeepClone(), ["mid_game"] = Arr(midGame), ["join"] = join, ["after"] = Arr(after),
+        };
+    }
+
+    private async Task<JsonObject[]> WaitChemfuelFactorAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        var request = DefRequest("RecipeDef", ChemfuelRecipe, "workSkillLearnFactor");
+        return await WaitState(request, s => (string?)s["defs"]?[$"RecipeDef/{ChemfuelRecipe}"]?["workSkillLearnFactor"] == ChemfuelFactor);
+    }
+
+    // SET12a: the client returns with every landform disabled, and Multiplayer offers it the host's settings.
+    private async Task<JsonNode> LandformsAtJoinAsync()
+    {
+        MatchClientConfigsToHost();
+        var disabled = new XElement("DisabledLandforms", AllLandforms.Select(l => new XElement("li", l)));
+        var join = await WarmJoinAsync(ConfigSync.Accept, new Dictionary<string, string>
+        {
+            [Landforms + ":GeologicalLandformsMod"] = Settings("GeologicalLandforms.GeologicalLandformsSettings", disabled),
+        });
+        var map = await NewMapLandformAsync("set12 a");
+        return new JsonObject { ["join"] = join, ["map"] = map };
+    }
+
+    private async Task<JsonNode> LandformsMidGameAsync()
+    {
+        var set = await client.RequestAsync("landforms", "landforms", new JsonObject { ["disable"] = new JsonArray("all") }, ct);
+        // The tile the new map gets may have no landform; SET12a's map, generated with one, is compared too.
+        var map = await NewMapLandformAsync("set12 b", "set12 a");
+        return new JsonObject { ["set"] = set.DeepClone(), ["map"] = map };
+    }
+
+    // A new map next to the home tile, made on both peers, and the landforms and terrain of its tile and of the earlier
+    // maps named, on both.
+    private async Task<JsonNode> NewMapLandformAsync(string name, params string[] earlier)
+    {
+        await host.InvokeAsync("pause", ct);
+        var created = await host.RequestAsync("new map", "map_created", new JsonObject { ["name"] = name }, ct, timeoutSeconds: 300);
+        var maps = new[] { name }.Concat(earlier).ToArray();
+        var state = new JsonObject { ["map_tiles"] = new JsonArray(maps.Select(m => (JsonNode?)m).ToArray()) };
+        var pair = await WaitState(state, timeoutSeconds: 120);
+        if (maps.All(m => string.IsNullOrEmpty((string?)pair[0]["map_tiles"]?[m]?["landforms"])))
+        {
+            throw new CaseFailure($"No map compared has a landform on the host, so landform settings cannot show: "
+                + pair[0]["map_tiles"]?.ToJsonString());
+        }
+
+        return new JsonObject { ["created"] = created.DeepClone(), ["state"] = Arr(pair) };
+    }
+
+    // Runs work that compares the peers' state. A desync stops the comparison before it names what differs, so each
+    // peer's own report of the state is added to the failure.
+    private async Task<T> NamingDivergenceAsync<T>(JsonObject state, Func<Task<T>> work)
+    {
+        try
+        {
+            return await work();
+        }
+        catch (Exception e) when (e is CaseFailure or TimeoutException)
+        {
+            var seen = new List<string>();
+            foreach (var peer in Peers)
+            {
+                var own = await peer.RequestAsync("state", "state", (JsonObject)state.DeepClone(), ct);
+                own.Remove("tick");
+                seen.Add($"{peer.Role}: {own.ToJsonString()}");
+            }
+
+            throw new CaseFailure($"{e.Message}; {string.Join("; ", seen)}", (e as CaseFailure)?.Evidence);
+        }
+    }
+
+    private static JsonObject DefRequest(string type, string name, string field)
+    {
+        return new JsonObject
+        {
+            ["defs"] = new JsonArray(new JsonObject { ["def"] = type, ["name"] = name, ["fields"] = new JsonArray(field) }),
+        };
     }
 }
