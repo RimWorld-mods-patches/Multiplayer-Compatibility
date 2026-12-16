@@ -8,8 +8,9 @@ namespace LiveTests.Runner;
 /// the worker and the bill. A client that joins mid-game starts with an empty cache, but the join point reloads the
 /// host's game, whose new worker and bill objects no longer match the keys, so both peers search afresh. A right-click
 /// menu fills the cache of the peer that opens it only, and Cook Spoiling First reuses a pick without checking it
-/// still exists. Compat has no patch for either mod. The cases judge each peer's own ingredient searches, logged with
-/// their tick and where the pick came from, and each makes its worker search again within the 600 ticks.
+/// still exists. In multiplayer compat keeps searches from the interface out of the cache, and drops a cook's cached
+/// pick that is gone. The cases judge each peer's own ingredient searches, logged with their tick and where the pick
+/// came from, and each makes its worker search again within the 600 ticks.
 /// </summary>
 internal sealed class SpoilingFirstSuite : CompatSuite
 {
@@ -43,8 +44,7 @@ internal sealed class SpoilingFirstSuite : CompatSuite
 
     protected override string Prefix => "SF";
 
-    // Compat has no patch for either mod, so it logs no initialization for them.
-    protected override string[] CompatFor => [];
+    protected override string[] CompatFor => ["dogard.butcherspoilingfirst", "dogard.cookspoilingfirst"];
 
     protected override bool ResyncAfterFailure => true;
 
