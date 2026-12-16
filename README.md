@@ -114,6 +114,7 @@ SRTS Expanded | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetai
 Stuffed Floors | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=853043503) [![url][repo]](https://github.com/fluffy-mods/StuffedFloors)
 Tacticowl | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=2936140288) [![url][repo]](https://github.com/Owlchemist/RunGunAndDestroy)
 TD Enhancement Pack - Continued | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=3525414162) [![url][repo]](https://github.com/MemeGoddess/RimWorld-EnhancementPack)
+TD Find Lib - Continued | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=3529443295) [![url][repo]](https://github.com/MemeGoddess/RimWorld-TDFindLib)
 Time of day switches | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=776114412) 
 Toggleable Shields | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=2690413766) [![url][repo]](https://github.com/Owlchemist/toggleable-shields)
 Trade Ships Drop Spot | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=1969732297) [![url][repo]](https://github.com/SmashPhil/TradeShips-Drop-Spot)
