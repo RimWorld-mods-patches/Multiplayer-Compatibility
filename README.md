@@ -114,6 +114,8 @@ Tacticowl | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?
 TD Enhancement Pack - Continued | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=3525414162) [![url][repo]](https://github.com/MemeGoddess/RimWorld-EnhancementPack)
 Time of day switches | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=776114412) 
 Toggleable Shields | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=2690413766) [![url][repo]](https://github.com/Owlchemist/toggleable-shields)
+Trade Ships Drop Spot | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=1969732297) [![url][repo]](https://github.com/SmashPhil/TradeShips-Drop-Spot)
+[PL] Trading Spot | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=3507108484) [![url][repo]](https://github.com/sam2332/rimworld-tradingspot)
 Utility Columns | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=2013476665) [![url][repo]](https://github.com/RealTelefonmast/UtilityColumns)
 Vanilla Achievements Expanded | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=2288125657) [![url][repo]](https://github.com/Vanilla-Expanded/VanillaAchievementsExpanded)
 Vanilla Animals Expanded - Caves | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=2576512001) [![url][repo]](https://github.com/Vanilla-Expanded/VanillaAnimalsExpanded-Caves)

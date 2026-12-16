@@ -5,8 +5,8 @@ namespace LiveTests.Runner;
 /// <summary>
 /// Trading Spot and Trade Ships Drop Spot allow one spot per map: a new spot's constructor destroys the old one. The
 /// constructor runs when a colonist finishes the frame, in the game tick on both peers, but looks for the old spot on
-/// the map each player is viewing. With the players on different maps, each peer destroys a different spot. Compat has
-/// no patch for either mod.
+/// the map each player is viewing, so with the players on different maps each peer would destroy a different spot.
+/// Compat skips that lookup in multiplayer and destroys the old spot on the new spot's own map once it spawns.
 /// </summary>
 internal sealed class OneSpotPerMapSuite : CompatSuite
 {
@@ -38,8 +38,7 @@ internal sealed class OneSpotPerMapSuite : CompatSuite
 
     protected override string Prefix => "OS";
 
-    // Compat has no patch for either mod, so it logs no initialization for them.
-    protected override string[] CompatFor => [];
+    protected override string[] CompatFor => ["tradingpost.programmerlily.com", "smashphil.dropspot"];
 
     protected override bool ResyncAfterFailure => true;
 
@@ -53,7 +52,8 @@ internal sealed class OneSpotPerMapSuite : CompatSuite
         ];
     }
 
-    // Host on A, client on B: the host's new spot destroys A's old spot there, the client's destroys B's.
+    // Host on A, client on B: the new spot on A replaces A's old spot on both peers, and B's stays. Without compat, the
+    // host's game destroys A's old spot and the client's destroys B's.
     private async Task<JsonNode> SplitViewAsync(string prefix, string def)
     {
         var oldA = prefix + " a";
