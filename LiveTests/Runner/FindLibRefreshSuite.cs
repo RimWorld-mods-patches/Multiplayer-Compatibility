@@ -6,8 +6,8 @@ namespace LiveTests.Runner;
 /// TD Find Lib's auto-refresh, as Ctrl F starts it from its list: a game component remakes each registered search every
 /// 60 ticks, inside the game tick, on the peer that registered it only. A search reads needs, health and stats, the
 /// last through stat and room caches, so a refresh on one peer can make that peer's simulation drift. Permanent
-/// refreshers are saved with the game. Compat has no patch for either mod. The suite records desync traces, so a
-/// desync names the diverging frame.
+/// refreshers are saved with the game; compat fixes TD Find Lib's save of them, which kept none. The suite records
+/// desync traces, so a desync names the diverging frame.
 /// </summary>
 internal sealed class FindLibRefreshSuite : CompatSuite
 {
@@ -39,8 +39,7 @@ internal sealed class FindLibRefreshSuite : CompatSuite
 
     protected override string Prefix => "TDF";
 
-    // Compat has no patch for either mod, so it logs no initialization for them.
-    protected override string[] CompatFor => [];
+    protected override string[] CompatFor => ["memegoddess.tdfindlib"];
 
     protected override bool ResyncAfterFailure => true;
 
@@ -52,7 +51,8 @@ internal sealed class FindLibRefreshSuite : CompatSuite
         [
             new("TDF01", "The client refreshes searches over needs, health and rooms continuously while the colony works a day",
                 () => AttributedAsync(ClientRefreshAsync)),
-            new("TDF02", "The host saves with permanent refreshers and the client joins again", () => AttributedAsync(PermanentAsync)),
+            new("TDF02", "The host saves with permanent refreshers, the client joins again and both run them",
+                () => AttributedAsync(PermanentAsync)),
         ];
     }
 
@@ -99,11 +99,15 @@ internal sealed class FindLibRefreshSuite : CompatSuite
             throw new CaseFailure($"The host has {permanent} permanent refreshers, not 3: {started.ToJsonString()}");
         }
 
+        // The join saves the host's game and loads it on both peers.
+        var offsets = Peers.ToDictionary(p => p, LogLength);
         var join = await WarmJoinAsync();
         var hostAfter = await host.RequestAsync("ctrlf state", "ctrlf_state", new JsonObject(), ct);
         var clientAfter = await client.RequestAsync("ctrlf state", "ctrlf_state", new JsonObject(), ct);
         var start = (int)(await host.SnapshotAsync(ct))["game_tick"]!;
         var ran = await RunPairUntil(p => p.All(s => (int?)s["game_tick"] >= (start + 5000)), timeoutSeconds: 300, speed: Speed);
+        var hostRan = await host.RequestAsync("ctrlf state", "ctrlf_state", new JsonObject(), ct);
+        var clientRan = await client.RequestAsync("ctrlf state", "ctrlf_state", new JsonObject(), ct);
         var evidence = new JsonObject
         {
             ["started"] = started.DeepClone(),
@@ -111,28 +115,85 @@ internal sealed class FindLibRefreshSuite : CompatSuite
             ["host_after_join"] = hostAfter.DeepClone(),
             ["client_after_join"] = clientAfter.DeepClone(),
             ["ran"] = Arr(ran),
+            ["host_ran"] = hostRan.DeepClone(),
+            ["client_ran"] = clientRan.DeepClone(),
         };
 
-        // No desync either way; a refresher that does not survive the save is TD Find Lib's own bug, reported here.
-        var hostCount = (hostAfter["refreshers"] as JsonArray)?.Count;
-        var clientCount = (clientAfter["refreshers"] as JsonArray)?.Count;
-        if (hostCount != clientCount)
+        // Without compat the save logs an error per refresher, for its tag, and both peers load none.
+        var errors = Peers.SelectMany(p => NewErrors(p, offsets[p]).Select(e => $"[{p.Role}] {e}")).ToList();
+        if (errors.Count > 0)
         {
-            throw new CaseFailure($"After the join the host has {hostCount} refreshers and the client {clientCount}", evidence);
+            throw new CaseFailure($"{errors.Count} error(s) from the join on: " + string.Join(" | ", errors.Take(3)),
+                evidence);
         }
 
-        // TD Find Lib's own bug, which no compat change can fix: it saves the refreshers as a list but loads them as a
-        // group, whose ExposeData looks for a <searches> node the save does not have, so both games load none. Both stay
-        // equal, so there is nothing to desync; the evidence keeps the finding.
-        if (hostCount != 3)
+        foreach (var (role, after) in new[] { ("host", hostAfter), ("client", clientAfter) })
         {
-            // The join point is saved in memory, so the save itself cannot be read; its errors, one per refresher, show
-            // that it went through them.
-            evidence["finding"] = $"TD Find Lib: the host saved {permanent} permanent refreshers, and both peers loaded {hostCount} "
-                + "(it saves them as a list but loads a group, whose ExposeData needs a <searches> node)";
+            var kept = (after["refreshers"] as JsonArray ?? []).Count(r => (bool?)r?["permanent"] == true);
+            if (kept != permanent)
+            {
+                throw new CaseFailure(
+                    $"After the join the {role} has {kept} permanent refreshers, not the {permanent} the host saved",
+                    evidence);
+            }
+        }
+
+        // Each refresher remakes its search every 60 ticks on both peers. Both view the same map, so their results
+        // match.
+        var end = Math.Min((int)hostRan["tick"]!, (int)clientRan["tick"]!);
+        var hostRows = Rows(hostRan);
+        var clientRows = Rows(clientRan);
+        foreach (var (name, row) in hostRows)
+        {
+            if (!clientRows.TryGetValue(name, out var other))
+            {
+                throw new CaseFailure($"The client has no refresher {name} after the run", evidence);
+            }
+
+            var stale = new[] { ("host", row), ("client", other) }
+                .Where(r => (int?)r.Item2["last_remake_tick"] < end - 120)
+                .Select(r => r.Item1)
+                .ToList();
+            if (stale.Count > 0)
+            {
+                throw new CaseFailure($"Refresher {name} stopped remaking on the {string.Join(" and ", stale)}",
+                    evidence);
+            }
+
+            if ((int?)row["results"] != (int?)other["results"])
+            {
+                throw new CaseFailure(
+                    $"Refresher {name} finds {row["results"]} things on the host and {other["results"]} on the client",
+                    evidence);
+            }
         }
 
         return evidence;
+    }
+
+    private static Dictionary<string, JsonNode> Rows(JsonNode state)
+    {
+        return (state["refreshers"] as JsonArray ?? [])
+            .Where(r => r != null)
+            .ToDictionary(r => (string)r!["name"]!, r => r!);
+    }
+
+    private static long LogLength(Peer peer)
+    {
+        return File.Exists(peer.LogPath) ? new FileInfo(peer.LogPath).Length : 0;
+    }
+
+    private static IEnumerable<string> NewErrors(Peer peer, long offset)
+    {
+        if (!File.Exists(peer.LogPath))
+        {
+            return [];
+        }
+
+        using var stream = new FileStream(peer.LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        stream.Seek(Math.Min(offset, stream.Length), SeekOrigin.Begin);
+        using var reader = new StreamReader(stream);
+        return Acceptance.LoggedErrors(reader.ReadToEnd(), []).ToList();
     }
 
     // Beds, whose surgery factor reads their room, and goods to haul, once per run.
