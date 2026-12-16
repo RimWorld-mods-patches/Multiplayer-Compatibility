@@ -51,9 +51,9 @@ public static partial class Actions
 
     /// <summary>
     /// Walls in the square of "radius" cells around the named thing "around" on every peer, and roofs it, so the thing
-    /// stands in a closed room of (2 x radius + 1) cells square. The ring of walls goes one cell further out: what stands
-    /// there or inside is removed, other than named things, and pawns there are moved out. For example {"around": "bed",
-    /// "radius": 2, "stuff": "BlocksGranite"} makes a 5x5 bedroom.
+    /// stands in a closed room of (2 x radius + 1) cells square. The ring of walls goes one cell further out: what
+    /// stands there or inside is removed, other than named things, and pawns there are moved out. For example
+    /// {"around": "bed", "radius": 2, "stuff": "BlocksGranite"} makes a 5x5 bedroom.
     /// </summary>
     [DebugAction(Category, "Live: room", allowedGameStates = AllowedGameStates.PlayingOnMap)]
     public static void BuildRoomRequest()
@@ -145,10 +145,10 @@ public static partial class Actions
     }
 
     /// <summary>
-    /// Spawns "name", a member of the first civil outlander faction by load ID (one is added, hidden, when the world has
-    /// none), made neutral to the colony if it was hostile, "distance" cells or a little more
-    /// from the named thing "near", on every peer, and gives it a visitor lord, as a visitor group's arrival does, whose
-    /// chill spot is the cell it stands on. For example {"name": "visitor", "near": "spot", "distance": 12}.
+    /// Spawns "name", a member of the first civil outlander faction by load ID (one is added, hidden, when the world
+    /// has none), made neutral to the colony if it was hostile, "distance" cells or a little more from the named thing
+    /// "near", on every peer, and gives it a visitor lord, as a visitor group's arrival does, whose chill spot is the
+    /// cell it stands on. For example {"name": "visitor", "near": "spot", "distance": 12}.
     /// </summary>
     [DebugAction(Category, "Live: visitor", allowedGameStates = AllowedGameStates.PlayingOnMap)]
     public static void SpawnVisitorRequest()
@@ -172,7 +172,8 @@ public static partial class Actions
         {
             // A world may have none, such as the suites' seeded worlds: one is added as world generation makes it,
             // hidden, so no settlement of it appears on the world map.
-            faction = FactionGenerator.NewGeneratedFaction(new FactionGeneratorParms(FactionDefOf.OutlanderCivil, hidden: true));
+            var parms = new FactionGeneratorParms(FactionDefOf.OutlanderCivil, hidden: true);
+            faction = FactionGenerator.NewGeneratedFaction(parms);
             Find.FactionManager.Add(faction);
         }
 
@@ -182,15 +183,20 @@ public static partial class Actions
             faction.SetRelationDirect(Faction.OfPlayer, FactionRelationKind.Neutral, false);
         }
 
-        var pawn = PawnGenerator.GeneratePawn(new PawnGenerationRequest(faction.def.basicMemberKind ?? PawnKindDefOf.Villager, faction));
+        var kind = faction.def.basicMemberKind ?? PawnKindDefOf.Villager;
+        var pawn = PawnGenerator.GeneratePawn(new PawnGenerationRequest(kind, faction));
         var cell = FreeCellAt(center, distance, distance + 6);
         GenSpawn.Spawn(pawn, cell, center.Map);
         LordMaker.MakeNewLord(faction, new LordJob_VisitColony(faction, cell), center.Map, [pawn]);
         Named.ids[name] = pawn.thingIDNumber;
-        Emit("spawned", new { name, id = pawn.thingIDNumber, faction = faction.GetUniqueLoadID(), cell = cell.ToString() });
+        Emit("spawned", new
+        {
+            name, id = pawn.thingIDNumber, faction = faction.GetUniqueLoadID(), cell = cell.ToString(),
+        });
     }
 
-    // Each named pawn's lord: its job, the chill spot a visit keeps, the current toil and the spot it leads its pawns to.
+    // Each named pawn's lord: its job, the chill spot a visit keeps, its current toil and where it leads its pawns.
+
     private static object LordsState(JsonElement names)
     {
         var lords = new Dictionary<string, object>();
@@ -241,7 +247,8 @@ public static partial class Actions
         Require((name != null) && !Named.ids.ContainsKey(name), $"{name ?? "An animal without a name"} already exists");
         var center = NamedThing(near);
         Require(center is { Spawned: true }, $"{near} is not spawned");
-        var pawn = PawnGenerator.GeneratePawn(new PawnGenerationRequest(DefDatabase<PawnKindDef>.GetNamed(kindName), Faction.OfPlayer));
+        var kind = DefDatabase<PawnKindDef>.GetNamed(kindName);
+        var pawn = PawnGenerator.GeneratePawn(new PawnGenerationRequest(kind, Faction.OfPlayer));
         var cell = FreeCellAt(center, distance, distance + 6);
         GenSpawn.Spawn(pawn, cell, center.Map);
         if (cut > 0f)
@@ -254,7 +261,10 @@ public static partial class Actions
         }
 
         Named.ids[name] = pawn.thingIDNumber;
-        Emit("spawned", new { name, id = pawn.thingIDNumber, cell = cell.ToString(), bleeding = pawn.health.hediffSet.BleedRateTotal });
+        Emit("spawned", new
+        {
+            name, id = pawn.thingIDNumber, cell = cell.ToString(), bleeding = pawn.health.hediffSet.BleedRateTotal,
+        });
     }
 
     /// <summary>
@@ -280,10 +290,10 @@ public static partial class Actions
     }
 
     /// <summary>
-    /// Makes "name", one meal of "def" cooked from "ingredients" (comma-separated thing defs), on every peer, and puts it
-    /// down: "distance" cells or a little more from the named thing "near", or with "onto" on the named meal's cell, as a
-    /// hauler puts one down, where it joins that stack if the game lets the two stack. The event says whether it did.
-    /// For example {"name": "meal b", "def": "MealFine", "ingredients": "RawPotatoes,Meat_Cow", "onto": "meal a"}.
+    /// Makes "name", one meal of "def" cooked from "ingredients" (comma-separated thing defs), on every peer, and puts
+    /// it down: "distance" cells or a little more from the named thing "near", or with "onto" on the named meal's cell,
+    /// as a hauler puts one down, where it joins that stack if the game lets the two stack. The event says whether it
+    /// did. For example {"name": "meal b", "def": "MealFine", "ingredients": "RawPotatoes,Meat_Cow", "onto": "meal a"}.
     /// </summary>
     [DebugAction(Category, "Live: meal", allowedGameStates = AllowedGameStates.PlayingOnMap)]
     public static void PlaceMealRequest()
@@ -298,11 +308,13 @@ public static partial class Actions
         }
 
         Require((Str(request, "near") == null) != (Str(request, "onto") == null), "Give either \"near\" or \"onto\"");
-        PlaceMeal(Str(request, "name"), def.defName, ingredients, Str(request, "near"), Int(request, "distance", 3), Str(request, "onto"));
+        PlaceMeal(Str(request, "name"), def.defName, ingredients, Str(request, "near"), Int(request, "distance", 3),
+            Str(request, "onto"));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void PlaceMeal(string name, string defName, string ingredients, string near, int distance, string onto)
+    public static void PlaceMeal(string name, string defName, string ingredients, string near, int distance,
+        string onto)
     {
         RequireSynchronized("Spawning must be synchronized");
         Require((name != null) && !Named.ids.ContainsKey(name), $"{name ?? "A meal without a name"} already exists");
@@ -317,7 +329,8 @@ public static partial class Actions
         var anchor = NamedThing(onto ?? near);
         Require(anchor is { Spawned: true }, $"{onto ?? near} is not spawned");
         var cell = onto != null ? anchor.Position : FreeCellAt(anchor, distance, distance + 6);
-        Require(GenPlace.TryPlaceThing(meal, cell, anchor.Map, ThingPlaceMode.Near, out var placed), $"{name} found no cell");
+        Require(GenPlace.TryPlaceThing(meal, cell, anchor.Map, ThingPlaceMode.Near, out var placed), $"{name} found "
+            + $"no cell");
         var joined = !ReferenceEquals(placed, meal);
         if (!joined)
         {
@@ -332,11 +345,11 @@ public static partial class Actions
     }
 
     /// <summary>
-    /// Calls "method", an instance method of the <c>Mod</c> class of the mod "mod" (a package ID), on this peer only, as
-    /// its settings window does, and writes the mod's settings when "write" is true. "args" are strings, each converted
-    /// to its parameter's type: a def by its name, a bool, a number or a string. The event holds what the method returned.
-    /// For example {"mod": "stevezero.fullarmorhandsfeet", "method": "ApplySettingsItem", "args": ["Apparel_PowerArmor",
-    /// "false", "true"], "write": true}.
+    /// Calls "method", an instance method of the <c>Mod</c> class of the mod "mod" (a package ID), on this peer only,
+    /// as its settings window does, and writes the mod's settings when "write" is true. "args" are strings, each
+    /// converted to its parameter's type: a def by its name, a bool, a number or a string. The event holds what the
+    /// method returned. For example {"mod": "stevezero.fullarmorhandsfeet", "method": "ApplySettingsItem", "args":
+    /// ["Apparel_PowerArmor", "false", "true"], "write": true}.
     /// </summary>
     [DebugAction(Category, "Live: mod call", allowedGameStates = AllowedGameStates.Playing)]
     public static void ModCall()
@@ -345,7 +358,9 @@ public static partial class Actions
         var request = Request();
         var mod = ModHandle(Str(request, "mod"));
         var name = Str(request, "method");
-        var args = request.TryGetProperty("args", out var list) ? list.EnumerateArray().Select(a => a.GetString()).ToArray() : [];
+        var args = request.TryGetProperty("args", out var list)
+            ? list.EnumerateArray().Select(a => a.GetString()).ToArray()
+            : [];
         var method = AccessTools.GetDeclaredMethods(mod.GetType())
             .FirstOrDefault(m => (m.Name == name) && !m.IsStatic && (m.GetParameters().Length == args.Length));
         Require(method != null, $"{mod.GetType().Name} has no instance method {name} taking {args.Length} arguments");
@@ -356,7 +371,10 @@ public static partial class Actions
             mod.WriteSettings();
         }
 
-        Emit("mod_called", new { mod = mod.Content.PackageIdPlayerFacing, method = name, args, result = result?.ToString() });
+        Emit("mod_called", new
+        {
+            mod = mod.Content.PackageIdPlayerFacing, method = name, args, result = result?.ToString(),
+        });
     }
 
     private static object ConvertArg(Type type, string text)
@@ -384,9 +402,11 @@ public static partial class Actions
         Require(request.TryGetProperty("disable", out var list), "Say which landforms to \"disable\"");
         var settingsType = AccessTools.TypeByName(LandformsSettingsType);
         Require(settingsType != null, "Geological Landforms is not loaded");
-        var settings = AccessTools.Field(AccessTools.TypeByName("GeologicalLandforms.GeologicalLandformsMod"), "Settings").GetValue(null);
+        var modType = AccessTools.TypeByName("GeologicalLandforms.GeologicalLandformsMod");
+        var settings = AccessTools.Field(modType, "Settings").GetValue(null);
         Require(settings != null, "Geological Landforms has no settings yet");
-        var disabled = (IList<string>)AccessTools.Property(settingsType, "CurrentlyDisabledLandforms").GetValue(settings);
+        var disabled = (IList<string>)AccessTools.Property(settingsType, "CurrentlyDisabledLandforms")
+            .GetValue(settings);
         var ids = list.EnumerateArray().Select(e => e.GetString()).ToList();
         if (ids.Contains("all"))
         {
@@ -401,7 +421,8 @@ public static partial class Actions
 
         // What the landforms tab does when a row changes.
         AccessTools.Method(settingsType, "ApplyExclusions").Invoke(settings, [true, true]);
-        AccessTools.Method(AccessTools.TypeByName("GeologicalLandforms.TileMutatorsCustomization"), "RefreshCustomization").Invoke(null, []);
+        var customization = AccessTools.TypeByName("GeologicalLandforms.TileMutatorsCustomization");
+        AccessTools.Method(customization, "RefreshCustomization").Invoke(null, []);
         AccessTools.Method(AccessTools.TypeByName("MapPreview.MapPreviewAPI"), "NotifyWorldChanged").Invoke(null, []);
         ((ModSettings)settings).Write();
         Emit("landforms", new { disabled = disabled.ToArray() });
@@ -452,8 +473,8 @@ public static partial class Actions
         return found;
     }
 
-    // Each named map's world tile: its tile mutators, Geological Landforms' landforms on it when that mod is loaded, and
-    // the hash of the terrain the map was generated with.
+    // Each named map's world tile: its tile mutators, Geological Landforms' landforms on it when that mod is loaded,
+    // and the hash of the terrain the map was generated with.
     private static object MapTilesState(JsonElement names)
     {
         var maps = new Dictionary<string, object>();
@@ -462,16 +483,22 @@ public static partial class Actions
             var map = MapByName(name);
             var tile = map.Tile;
             var info = AccessTools.TypeByName("GeologicalLandforms.WorldTileInfo");
-            var landforms = info == null
+            var tileInfo = info == null
                 ? null
-                : Traverse.Create(AccessTools.Method(info, "Get", [typeof(int), typeof(bool)]).Invoke(null, [tile.tileId, true])).Property("Landforms").GetValue() as IEnumerable;
+                : AccessTools.Method(info, "Get", [typeof(int), typeof(bool)]).Invoke(null, [tile.tileId, true]);
+            var landforms = tileInfo == null
+                ? null
+                : Traverse.Create(tileInfo).Property("Landforms").GetValue() as IEnumerable;
+
             maps[name] = new Dictionary<string, object>
             {
                 ["tile"] = tile.tileId,
                 ["mutators"] = string.Join(", ", Find.WorldGrid[tile].Mutators.Select(m => m.defName)),
                 ["landforms"] = landforms == null
                     ? null
-                    : string.Join(", ", landforms.Cast<object>().Select(l => (string)Traverse.Create(l).Property("Id").GetValue())),
+                    : string.Join(", ", landforms.Cast<object>()
+                        .Select(l => (string)Traverse.Create(l).Property("Id").GetValue())),
+
                 ["terrain_hash"] = StartingGameSetup.TerrainHash(map),
             };
         }

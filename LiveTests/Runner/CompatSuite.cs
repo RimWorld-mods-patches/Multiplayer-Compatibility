@@ -9,7 +9,14 @@ namespace LiveTests.Runner;
 /// DLC active the case is BLOCKED rather than run, and the run can still pass. A later case that uses what a DLC case
 /// set up must name that DLC too.
 /// </summary>
-internal sealed record ModCase(string Id, string Name, Func<Task<JsonNode>> Run, params Dlc[] Needs);
+internal sealed record ModCase(string Id, string Name, Func<Task<JsonNode>> Run, params Dlc[] Needs)
+{
+    /// <summary>
+    /// Why the case cannot show what it tests on any game today, such as a setting the game never consults. The case is
+    /// then BLOCKED with this reason rather than run, and the suite goes on to the next.
+    /// </summary>
+    public string? BlockedBecause { get; init; }
+}
 
 /// <summary>
 /// Multiplayer Compatibility against one mod. Every suite starts by joining and checking that compat initialized for
@@ -85,6 +92,12 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     {
         for (var i = 0; i < AllCases.Count; i++)
         {
+            if (AllCases[i].BlockedBecause is { } reason)
+            {
+                Block(i, reason);
+                continue;
+            }
+
             try
             {
                 await Step(Cases[i].Id, AllCases[i].Run, AllCases[i].Needs);
@@ -95,6 +108,17 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
                 await ResyncAsync();
             }
         }
+    }
+
+    // Reports a case BLOCKED for its own reason, without running it.
+    private void Block(int index, string reason)
+    {
+        var result = Cases[index];
+        RunStatus.Current.CaseStarted(result);
+        result.Status = "BLOCKED";
+        result.Detail = reason;
+        RunStatus.Current.CaseEnded();
+        Console.WriteLine($"[{index + 1}/{Cases.Count}] {result.Id} {result.Name} ... BLOCKED: {reason}");
     }
 
     /// <summary>
