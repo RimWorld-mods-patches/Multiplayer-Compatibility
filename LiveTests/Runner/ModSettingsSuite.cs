@@ -58,6 +58,14 @@ internal sealed class ModSettingsSuite : CompatSuite
         + "vanilla tends the closest reachable patient (WorkGiver_Tend is not Prioritized), so the setting has no "
         + "effect to compare, on or off";
 
+    // Common Sense's separate meals only turns a stack RimWorld allows into one it refuses. It refuses human meat,
+    // which vanilla's HumanMeat merge tag already keeps apart, and ingredients whose meat has a negative "ate as
+    // ingredient" thought, which no Core flesh type sets. Ideology gives insect meat the InsectMeat merge tag, so
+    // vanilla keeps that apart too. The case's layout is kept for when such an ingredient exists.
+    private const string MealsAlreadyApart = "Common Sense's separate meals changes no stack we know of: every meal it "
+        + "keeps apart (human meat; insect meat with Ideology) RimWorld 1.7's merge tags already keep apart, so the "
+        + "setting has no effect to compare, on or off";
+
     // Every landform Geological Landforms 1.7 gives world tiles, all disabled in the client's settings for SET12a.
     private static readonly string[] AllLandforms =
     [
@@ -126,7 +134,8 @@ internal sealed class ModSettingsSuite : CompatSuite
 
     protected override string Prefix => "SET";
 
-    protected override string[] CompatFor => [];
+    // Compat patches these two since #36 and #39.
+    protected override string[] CompatFor => [TradingSpot, CookSpoilingFirst];
 
     protected override ConfigSync JoinConfigs => ConfigSync.Accept;
 
@@ -162,10 +171,12 @@ internal sealed class ModSettingsSuite : CompatSuite
             new("SET09a", "Cook Spoiling First's home-zone limit, off for the client at start, is the host's after "
                 + "config sync: the cook's pick agrees",
                 () => AtJoinAsync(CookSpoilingFirst, () => CookPickAsync("a", false))),
-            // Without Ideology no Core 1.7 ingredient is one Common Sense keeps apart and RimWorld does not.
             new("SET10a", "Common Sense's separate meals, off for the client at start, is the host's after config "
                 + "sync: the meals stack alike",
-                () => AtJoinAsync(CommonSense, () => MealsAsync("a", false)), Dlc.Ideology),
+                () => AtJoinAsync(CommonSense, () => MealsAsync("a", false)))
+            {
+                BlockedBecause = MealsAlreadyApart,
+            },
             new("SET11a", "Chemfuel Production XP's learn factor, 1 on the client at start, is the host's after config "
                 + "sync",
                 () => AtJoinAsync(XmlExtensions, ChemfuelFactorAsync)),
@@ -193,7 +204,10 @@ internal sealed class ModSettingsSuite : CompatSuite
                 () => MidGameAsync(() => CookPickAsync("b", true))),
             new("SET10b", "Client turns off Common Sense's separate meals mid-game; a meal put down on an insect-meat "
                 + "meal stacks alike",
-                () => MidGameAsync(() => MealsAsync("b", true)), Dlc.Ideology),
+                () => MidGameAsync(() => MealsAsync("b", true)))
+            {
+                BlockedBecause = MealsAlreadyApart,
+            },
             new("SET11b", "Client sets Chemfuel Production XP's learn factor mid-game and restarts; the recipe's learn "
                 + "factor agrees",
                 () => MidGameAsync(ChemfuelRestartAsync)),
@@ -313,12 +327,30 @@ internal sealed class ModSettingsSuite : CompatSuite
         return new XElement("SettingsBlock", settings).ToString();
     }
 
-    // Sets one setting to the same value on both peers, as each player sets their own.
-    private async Task SetOnBothAsync(string mod, string field, JsonNode value)
+    // Sets one setting to the same value on both peers, as each player sets their own. Returns what each peer had.
+    private async Task<Dictionary<Peer, JsonNode?>> SetOnBothAsync(string mod, string field, JsonNode value)
     {
+        var before = new Dictionary<Peer, JsonNode?>();
         foreach (var peer in Peers)
         {
-            await SetSetting(peer, mod, field, value);
+            var set = await SetSetting(peer, mod, field, value);
+            // The setting action shows a value as text; a bool goes back as a bool.
+            var shown = (string?)set["before"];
+            before[peer] = bool.TryParse(shown, out var flag) ? JsonValue.Create(flag) : set["before"]?.DeepClone();
+        }
+
+        return before;
+    }
+
+    // Puts back on each peer the value SetOnBothAsync found there.
+    private async Task RestoreOnBothAsync(string mod, string field, Dictionary<Peer, JsonNode?> before)
+    {
+        foreach (var (peer, value) in before)
+        {
+            if (value != null)
+            {
+                await SetSetting(peer, mod, field, value);
+            }
         }
     }
 
@@ -500,7 +532,7 @@ internal sealed class ModSettingsSuite : CompatSuite
 
     // SET08 (BLOCKED, see TendOrderUnused): a doctor and two downed, bleeding player animals, one near with a light
     // cut, one dying further away. Treat Dying First orders the tend work giver's patients, animals only with "include
-    // pets", set on both peers for the case and back to its default afterwards.
+    // pets", set on both peers for the case and back to what each had afterwards.
     private async Task<JsonNode> FirstPatientAsync(string part, bool midGame)
     {
         var spot = $"set08{part} spot";
@@ -508,7 +540,7 @@ internal sealed class ModSettingsSuite : CompatSuite
         var near = $"set08{part} near";
         var dying = $"set08{part} dying";
         await host.InvokeAsync("pause", ct);
-        await SetOnBothAsync(TreatDyingFirst, "includePets", true);
+        var includePets = await SetOnBothAsync(TreatDyingFirst, "includePets", true);
         try
         {
             await host.RequestAsync("work off", "work_off", new JsonObject { ["work"] = "Doctor" }, ct);
@@ -542,7 +574,7 @@ internal sealed class ModSettingsSuite : CompatSuite
         }
         finally
         {
-            await SetOnBothAsync(TreatDyingFirst, "includePets", false);
+            await RestoreOnBothAsync(TreatDyingFirst, "includePets", includePets);
         }
     }
 
@@ -558,7 +590,7 @@ internal sealed class ModSettingsSuite : CompatSuite
         await host.InvokeAsync("pause", ct);
         // Common Sense also makes cooks prefer food that rots sooner, wherever it lies; off on both peers for the case,
         // the pick is Cook Spoiling First's alone.
-        await SetOnBothAsync(CommonSense, "prefer_spoiling_ingredients", false);
+        var preferSpoiling = await SetOnBothAsync(CommonSense, "prefer_spoiling_ingredients", false);
         try
         {
             await host.RequestAsync("destroy", "destroyed", new JsonObject
@@ -581,95 +613,38 @@ internal sealed class ModSettingsSuite : CompatSuite
             var set = midGame ? await SetSetting(client, CookSpoilingFirst, "restrictToHomeZone", false) : null;
             var home = (await WaitPeersAsync(new JsonObject { ["home"] = new JsonArray(near, far) }, []))[0];
             // The bill comes last, so the cook's first search is one the case watches.
-            LogTail[] tails = [new LogTail(host.LogPath), new LogTail(client.LogPath)];
+            var step = await BillSearchCheckpointAsync();
             await host.RequestAsync("add bill", "bill_added", new JsonObject
             {
                 ["on"] = stove, ["recipe"] = "CookMealSimple", ["pawn"] = cook, ["only"] = "RawPotatoes",
             }, ct);
-            var searches = await FirstSearchAsync(tails, cook);
+            var searches = await NextBillSearchAsync(step, cook, WorkSeconds);
             var evidence = new JsonObject
             {
                 ["set"] = set?.DeepClone(), ["home"] = home["state"]?["home"]?.DeepClone(),
                 ["searches"] = Arr(searches),
             };
-            var (onHost, onClient) = ((string?)searches[0]["pick"], (string?)searches[1]["pick"]);
+            var (onHost, onClient) = (BillSearches.Pick(searches[0]), BillSearches.Pick(searches[1]));
             if (onHost != onClient)
             {
-                throw new CaseFailure($"The cook's first ingredient search picked differently: the host "
-                    + $"{Describe(searches[0])}, "
-                    + $"the client {Describe(searches[1])}", evidence);
+                throw new CaseFailure("The cook's first ingredient search picked differently: the host "
+                    + $"{BillSearches.Describe(searches[0])}, the client {BillSearches.Describe(searches[1])}",
+                    evidence);
+
             }
 
             if (onHost != near)
             {
-                throw new CaseFailure($"Both peers' cooks picked {Describe(searches[0])}, not {near}, the only "
-                    + $"potatoes "
-                    + "the host's home-zone limit allows", evidence);
+                throw new CaseFailure($"Both peers' cooks {BillSearches.Describe(searches[0])}, not {near}, "
+                    + "the only potatoes the host's home-zone limit allows", evidence);
             }
 
             return evidence;
         }
         finally
         {
-            await SetOnBothAsync(CommonSense, "prefer_spoiling_ingredients", true);
+            await RestoreOnBothAsync(CommonSense, "prefer_spoiling_ingredients", preferSpoiling);
         }
-    }
-
-    /// <summary>
-    /// Runs the game until each peer logs the worker's first ingredient search that found ingredients and that the game
-    /// tick or a command ran, not a player's interface, then pauses. Returns the host's bill_search event, then the
-    /// client's: what each peer itself picked, however far the game runs before it pauses or a desync stops it.
-    /// </summary>
-    private async Task<JsonObject[]> FirstSearchAsync(LogTail[] tails, string worker)
-    {
-        var found = new JsonObject?[2];
-        var deadline = DateTime.UtcNow.AddSeconds(WorkSeconds);
-        await host.InvokeAsync("resume", ct);
-        try
-        {
-            while (true)
-            {
-                for (var i = 0; i < 2; i++)
-                {
-                    found[i] ??= tails[i].ReadNewLines().Select(SearchEvent).FirstOrDefault(e => (e != null)
-                        && ((string?)e["pawn"] == worker) && ((bool?)e["interface"] != true)
-                        && ((bool?)e["result"] == true));
-                }
-
-                if ((found[0] != null) && (found[1] != null))
-                {
-                    return [found[0]!, found[1]!];
-                }
-
-                if (DateTime.UtcNow >= deadline)
-                {
-                    throw new CaseFailure($"{worker} searched for no ingredients in {WorkSeconds} s: host "
-                        + $"{found[0]?.ToJsonString() ?? "none"}, client {found[1]?.ToJsonString() ?? "none"}");
-                }
-
-                await Task.Delay(50, ct);
-            }
-        }
-        finally
-        {
-            await host.InvokeAsync("pause", ct);
-        }
-    }
-
-    private static JsonObject? SearchEvent(string line)
-    {
-        if (Peer.ParseEvent(line) is JsonObject e && ((string?)e["phase"] == "bill_search"))
-        {
-            return e["data"]?.AsObject();
-        }
-
-        return null;
-    }
-
-    // A search for a failure message: the pick, the tick and where the pick came from.
-    private static string Describe(JsonObject search)
-    {
-        return $"{search["pick"]} at tick {search["tick"]} ({search["source"]})";
     }
 
     private async Task SpawnRottingAsync(string name, string near, int distance, float rot)
@@ -682,11 +657,10 @@ internal sealed class ModSettingsSuite : CompatSuite
         await WaitInspect(i => Spawned(i, name));
     }
 
-    // SET10 (needs Ideology): a fine meal is put down on a fine meal cooked with insect meat, as a hauler puts one
-    // down. Common Sense keeps apart meals with an ingredient whose "ate as ingredient" thought is negative, which no
-    // Core flesh type has without Ideology; RimWorld's own merge rules already keep human meat apart. With Common
-    // Sense's optimal patching, its stack patch exists only if separate meals was on at startup: the client takes the
-    // host's setting, on, at the join, so the patch is there when part b turns it off.
+    // SET10 (BLOCKED, see MealsAlreadyApart): a fine meal is put down on a fine meal cooked with insect meat, as a
+    // hauler puts one down. With Common Sense's optimal patching, its stack patch exists only if separate meals was on
+    // at startup: the client takes the host's setting, on, at the join, so the patch is there when part b turns it off.
+
     private async Task<JsonNode> MealsAsync(string part, bool midGame)
     {
         var spot = $"set10{part} spot";

@@ -398,7 +398,63 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         }
     }
 
+    /// <summary>
+    /// A step of a bill case, taken with the game paused: each peer's log from now, host first, and the host's tick.
+    /// Only searches at or after the tick count, so nothing logged before the step can stand in for a search after it.
+    /// </summary>
+    protected async Task<(LogTail[] Tails, int Tick)> BillSearchCheckpointAsync()
+    {
+        LogTail[] tails = [new LogTail(host.LogPath), new LogTail(client.LogPath)];
+        return (tails, (int)(await host.SnapshotAsync(ct))["game_tick"]!);
+    }
+
+    /// <summary>
+    /// Runs the game until each peer logs the worker's first ingredient search since the step that found ingredients
+    /// and that the game tick or a command ran, not a player's interface, then pauses; a search a paused command runs
+    /// counts too. Returns the host's bill_search event, then the client's (see <see cref="BillSearches"/>). Reading
+    /// the search itself, rather than the worker's job once the game pauses, keeps what a case judges the same however
+    /// far the game runs before it pauses, or a desync stops it.
+    /// </summary>
+    protected async Task<JsonObject[]> NextBillSearchAsync((LogTail[] Tails, int Tick) step, string worker,
+        int timeoutSeconds)
+    {
+        var found = new JsonObject?[2];
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        await host.InvokeAsync("resume", ct);
+        try
+        {
+            while (true)
+            {
+                for (var i = 0; i < 2; i++)
+                {
+                    found[i] ??= step.Tails[i].ReadNewLines().Select(BillSearches.Event)
+                        .FirstOrDefault(e => (e != null) && ((string?)e["pawn"] == worker)
+                            && ((bool?)e["interface"] != true) && ((bool?)e["result"] == true)
+                            && (BillSearches.Tick(e) >= step.Tick));
+                }
+
+                if ((found[0] != null) && (found[1] != null))
+                {
+                    return [found[0]!, found[1]!];
+                }
+
+                if (DateTime.UtcNow >= deadline)
+                {
+                    throw new CaseFailure($"{worker} searched for no ingredients in {timeoutSeconds} s: host "
+                        + $"{found[0]?.ToJsonString() ?? "none"}, client {found[1]?.ToJsonString() ?? "none"}");
+                }
+
+                await Task.Delay(50, ct);
+            }
+        }
+        finally
+        {
+            await host.InvokeAsync("pause", ct);
+        }
+    }
+
     /// <summary>A component's saved XML in a state report, from every map, the game and the world.</summary>
+
     protected static string SavedComponent(JsonObject state, string component)
     {
         var found = state["components"]?[component]?.AsObject();
