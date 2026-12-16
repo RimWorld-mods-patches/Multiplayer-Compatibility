@@ -62,9 +62,11 @@ internal sealed class ModSettingsSuite : CompatSuite
     // which vanilla's HumanMeat merge tag already keeps apart, and ingredients whose meat has a negative "ate as
     // ingredient" thought, which no Core flesh type sets. Ideology gives insect meat the InsectMeat merge tag, so
     // vanilla keeps that apart too. The case's layout is kept for when such an ingredient exists.
-    private const string MealsAlreadyApart = "Common Sense's separate meals changes no stack we know of: every meal it "
-        + "keeps apart (human meat; insect meat with Ideology) RimWorld 1.7's merge tags already keep apart, so the "
-        + "setting has no effect to compare, on or off";
+    private const string MealsAlreadyApart = "Common Sense's separate meals changes no stack we know of: it keeps "
+        + "human meat apart, which RimWorld 1.7's HumanMeat merge tag already does, and meat with a negative "
+        + "ate-as-ingredient thought, which no Core flesh type has (with Ideology, vanilla's InsectMeat tag keeps "
+        + "insect meat apart), so the setting has no effect to compare, on or off";
+
 
     // Every landform Geological Landforms 1.7 gives world tiles, all disabled in the client's settings for SET12a.
     private static readonly string[] AllLandforms =
@@ -327,10 +329,10 @@ internal sealed class ModSettingsSuite : CompatSuite
         return new XElement("SettingsBlock", settings).ToString();
     }
 
-    // Sets one setting to the same value on both peers, as each player sets their own. Returns what each peer had.
-    private async Task<Dictionary<Peer, JsonNode?>> SetOnBothAsync(string mod, string field, JsonNode value)
+    // Sets one setting to the same value on both peers, as each player sets their own. Records in "before" what each
+    // peer had, as each change is made, so a restore puts back only what was changed.
+    private async Task SetOnBothAsync(string mod, string field, JsonNode value, Dictionary<Peer, JsonNode?> before)
     {
-        var before = new Dictionary<Peer, JsonNode?>();
         foreach (var peer in Peers)
         {
             var set = await SetSetting(peer, mod, field, value);
@@ -338,8 +340,6 @@ internal sealed class ModSettingsSuite : CompatSuite
             var shown = (string?)set["before"];
             before[peer] = bool.TryParse(shown, out var flag) ? JsonValue.Create(flag) : set["before"]?.DeepClone();
         }
-
-        return before;
     }
 
     // Puts back on each peer the value SetOnBothAsync found there.
@@ -519,15 +519,53 @@ internal sealed class ModSettingsSuite : CompatSuite
             ["name"] = visitor, ["near"] = spot, ["distance"] = 15,
         }, ct);
         var state = new JsonObject { ["lords"] = new JsonArray(visitor) };
+        // The spot was made in one synchronized command, so its 60-tick rounds fall on the same ticks on both peers: by
+        // the tick the host's lord moves, the client's has moved too, unless its setting is off. Each peer's own report
+        // at that tick is compared, before a desync the divergence leads to can stop the client or hold the host.
+        var moved = await RunUntilStateAsync(state, r => (string?)r["lords"]?[visitor]?["chill_spot"] == cell, 60);
+        var own = await OwnStatesAtHostTickAsync(state);
+        var spots = own.Select(r => (string?)r["lords"]?[visitor]?["chill_spot"]).ToArray();
+        var evidence = new JsonObject
+        {
+            ["spot"] = cell, ["set"] = set?.DeepClone(), ["moved"] = moved.DeepClone(), ["own"] = Arr(own),
+        };
+        if (spots[0] != spots[1])
+        {
+            throw new CaseFailure($"Peers differ: lords.{visitor}.chill_spot: host {spots[0]}, client {spots[1]}, at "
+                + $"the host's tick {own[0]["tick"]} (the client's {own[1]["tick"]})", evidence);
+        }
+
         var pair = await NamingDivergenceAsync(state, async () =>
         {
-            var moved = await RunUntilStateAsync(state, r => (string?)r["lords"]?[visitor]?["chill_spot"] == cell, 60);
             // Two of the spot's 60-tick rounds more, so a peer that moves the lord later has done it too.
-            var tick = (int)moved["tick"]!;
+            var tick = (int)own[0]["tick"]!;
             await RunUntilStateAsync(state, r => (int)r["tick"]! >= (tick + 120), 60);
             return await WaitPeersAsync(state, []);
         });
-        return new JsonObject { ["spot"] = cell, ["set"] = set?.DeepClone(), ["state"] = Arr(pair) };
+        evidence["state"] = Arr(pair);
+        return evidence;
+    }
+
+    /// <summary>
+    /// Each peer's own state report with the game paused, host first: the client's once it has caught up with the tick
+    /// the host paused at, or, when it stopped before that tick (a desync stops it), where it stopped. Unlike
+    /// WaitPeersAsync, a desynced client is still read.
+    /// </summary>
+    private async Task<JsonObject[]> OwnStatesAtHostTickAsync(JsonObject state, int timeoutSeconds = 15)
+    {
+        var onHost = await host.RequestAsync("state", "state", (JsonObject)state.DeepClone(), ct);
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        while (true)
+        {
+            var onClient = await client.RequestAsync("state", "state", (JsonObject)state.DeepClone(), ct);
+            if (((int)onClient["tick"]! >= (int)onHost["tick"]!) || (DateTime.UtcNow >= deadline))
+            {
+                return [onHost, onClient];
+            }
+
+            await Task.Delay(200, ct);
+        }
+
     }
 
     // SET08 (BLOCKED, see TendOrderUnused): a doctor and two downed, bleeding player animals, one near with a light
@@ -540,9 +578,10 @@ internal sealed class ModSettingsSuite : CompatSuite
         var near = $"set08{part} near";
         var dying = $"set08{part} dying";
         await host.InvokeAsync("pause", ct);
-        var includePets = await SetOnBothAsync(TreatDyingFirst, "includePets", true);
+        var includePets = new Dictionary<Peer, JsonNode?>();
         try
         {
+            await SetOnBothAsync(TreatDyingFirst, "includePets", true, includePets);
             await host.RequestAsync("work off", "work_off", new JsonObject { ["work"] = "Doctor" }, ct);
             await Spawn((spot, "SleepingSpot"));
             await host.RequestAsync("colonist", "spawned", new JsonObject
@@ -590,9 +629,10 @@ internal sealed class ModSettingsSuite : CompatSuite
         await host.InvokeAsync("pause", ct);
         // Common Sense also makes cooks prefer food that rots sooner, wherever it lies; off on both peers for the case,
         // the pick is Cook Spoiling First's alone.
-        var preferSpoiling = await SetOnBothAsync(CommonSense, "prefer_spoiling_ingredients", false);
+        var preferSpoiling = new Dictionary<Peer, JsonNode?>();
         try
         {
+            await SetOnBothAsync(CommonSense, "prefer_spoiling_ingredients", false, preferSpoiling);
             await host.RequestAsync("destroy", "destroyed", new JsonObject
             {
                 ["names"] = new JsonArray(), ["if_present"] = true, ["defs"] = new JsonArray("RawPotatoes"),
@@ -630,7 +670,6 @@ internal sealed class ModSettingsSuite : CompatSuite
                 throw new CaseFailure("The cook's first ingredient search picked differently: the host "
                     + $"{BillSearches.Describe(searches[0])}, the client {BillSearches.Describe(searches[1])}",
                     evidence);
-
             }
 
             if (onHost != near)
@@ -660,7 +699,6 @@ internal sealed class ModSettingsSuite : CompatSuite
     // SET10 (BLOCKED, see MealsAlreadyApart): a fine meal is put down on a fine meal cooked with insect meat, as a
     // hauler puts one down. With Common Sense's optimal patching, its stack patch exists only if separate meals was on
     // at startup: the client takes the host's setting, on, at the join, so the patch is there when part b turns it off.
-
     private async Task<JsonNode> MealsAsync(string part, bool midGame)
     {
         var spot = $"set10{part} spot";

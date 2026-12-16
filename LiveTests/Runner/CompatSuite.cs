@@ -454,7 +454,6 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     }
 
     /// <summary>A component's saved XML in a state report, from every map, the game and the world.</summary>
-
     protected static string SavedComponent(JsonObject state, string component)
     {
         var found = state["components"]?[component]?.AsObject();

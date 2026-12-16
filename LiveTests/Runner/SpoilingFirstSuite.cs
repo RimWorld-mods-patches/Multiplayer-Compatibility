@@ -224,7 +224,6 @@ internal sealed class SpoilingFirstSuite : CompatSuite
             throw new CaseFailure($"The {when} pick is not {expected}: the host {BillSearches.Describe(searches[0])}, "
                 + $"the client {BillSearches.Describe(searches[1])}",
                 evidence ?? new JsonObject { ["searches"] = Arr(searches) });
-
         }
     }
 

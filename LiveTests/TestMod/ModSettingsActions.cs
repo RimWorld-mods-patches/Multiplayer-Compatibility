@@ -196,7 +196,6 @@ public static partial class Actions
     }
 
     // Each named pawn's lord: its job, the chill spot a visit keeps, its current toil and where it leads its pawns.
-
     private static object LordsState(JsonElement names)
     {
         var lords = new Dictionary<string, object>();
