@@ -5,12 +5,17 @@ namespace LiveTests.Runner;
 /// <summary>
 /// Butcher Spoiling First and Cook Spoiling First: a butcher or a cook picks the corpse or the food that rots first.
 /// Both mods keep, in a static field the game does not save, the pick of each worker and bill for 600 ticks, keyed by
-/// the worker and the bill. A client that joins mid-game starts with an empty cache, a right-click menu fills the cache
-/// of the peer that opens it only, and Cook Spoiling First reuses a pick without checking it still exists. Compat has
-/// no patch for either mod.
+/// the worker and the bill. A client that joins mid-game starts with an empty cache, but the join point reloads the
+/// host's game, whose new worker and bill objects no longer match the keys, so both peers search afresh. A right-click
+/// menu fills the cache of the peer that opens it only, and Cook Spoiling First reuses a pick without checking it
+/// still exists. Compat has no patch for either mod. The cases judge each peer's own ingredient searches, logged with
+/// their tick and where the pick came from, and each makes its worker search again within the 600 ticks.
 /// </summary>
 internal sealed class SpoilingFirstSuite : CompatSuite
 {
+    // How long the mods answer a worker's searches with its cached pick.
+    private const int CacheTicks = 600;
+
     // Wall-clock seconds a case lets a worker reach a pick at normal speed.
     private const int WorkSeconds = 180;
 
@@ -47,8 +52,12 @@ internal sealed class SpoilingFirstSuite : CompatSuite
     {
         return
         [
-            new("SF01", "After a warm join, the butcher picks the same corpse on both peers", ButcherAfterWarmJoinAsync),
-            new("SF02", "After a warm join, the cook picks the same food on both peers", CookAfterWarmJoinAsync),
+            new("SF01",
+                "After a warm join, the butcher's next search within the cache's 600 ticks picks the same corpse on both peers",
+                ButcherAfterWarmJoinAsync),
+            new("SF02",
+                "After a warm join, the cook's next search within the cache's 600 ticks picks the same food on both peers",
+                CookAfterWarmJoinAsync),
             new("SF03", "After the client opens the stove's right-click menu, the cook picks the same food on both peers",
                 CookAfterRightClickAsync),
             new("SF04", "A cook whose cached food is destroyed logs no error and picks the same food on both peers",
@@ -56,7 +65,10 @@ internal sealed class SpoilingFirstSuite : CompatSuite
         ];
     }
 
-    // The host's cache is warm when the client leaves; a corpse that rots sooner is spawned while the client is away.
+    // The first pick fills both peers' caches. The worker's job is ended after the warm join, so it searches again
+    // within the cache's 600 ticks with food or a corpse that rots sooner on the map: a peer that kept the first pick in
+    // its cache answers with it, a peer whose cache is empty picks the sooner one. The warm join reloads the host's game
+    // too, and the mods key their caches by the worker and bill objects, which a reload makes anew.
     private Task<JsonNode> ButcherAfterWarmJoinAsync()
     {
         return AfterWarmJoinAsync(1, "ButcherSpot", "ButcherCorpseFlesh", "Corpse_Hare", (name, near, distance, rot) =>
@@ -73,76 +85,206 @@ internal sealed class SpoilingFirstSuite : CompatSuite
         Func<string, string, int, float, Task<JsonObject>> spawn)
     {
         var (worker, station) = await KitchenAsync(n, bench, recipe, ingredient, spawn);
-        var state = Jobs(worker);
-        // The first pick fills both peers' caches; the worker then works it.
-        var first = Pick(await RunUntilStateAsync(state, r => Pick(r, worker, station) != null, WorkSeconds), worker, station);
-        var warm = await WaitPeersAsync(state, []);
+        var first = await NextSearchAsync(await CheckpointAsync(), worker);
+        RequireSamePick(first, "far " + n, "first");
         var sooner = await spawn("sooner " + n, station, 6, 0.8f);
         var join = await WarmJoinAsync();
-        var next = await RunUntilStateAsync(state, r => Pick(r, worker, station) is { } p && p != first, WorkSeconds);
-        var after = await WaitPeersAsync(state, []);
-        return new JsonObject
+        var step = await CheckpointAsync();
+        var ended = await host.RequestAsync("end job", "job_ended", new JsonObject { ["pawn"] = worker }, ct);
+        var next = await NextSearchAsync(step, worker);
+        var evidence = new JsonObject
         {
-            ["first"] = first, ["warm"] = Arr(warm), ["sooner"] = sooner.DeepClone(), ["warm_join"] = join,
-            ["next"] = Pick(next, worker, station), ["after"] = Arr(after),
+            ["first"] = Arr(first), ["sooner"] = sooner.DeepClone(), ["warm_join"] = join, ["ended"] = ended.DeepClone(),
+            ["next"] = Arr(next),
         };
+        RequireInWindow(first, next, "the first pick", evidence);
+        if (Pick(next[0]) != Pick(next[1]))
+        {
+            throw new CaseFailure($"After the warm join the peers picked differently: the host {Describe(next[0])}, the "
+                + $"client {Describe(next[1])}", evidence);
+        }
+
+        RequireSamePick(next, "sooner " + n, "after the warm join", evidence);
+        evidence["after"] = Arr(await WaitPeersAsync(Jobs(worker), []));
+        return evidence;
     }
 
-    // The menu asks the work giver for a job, which runs the ingredient search on the client only and fills its cache.
-    // Food that rots sooner then appears; within the cache's 600 ticks the client's cook keeps the cached pick.
+    // The menu asks the work giver for a job, which runs the ingredient search on the client only and fills its cache
+    // with the stove's food at the menu's tick. Food that rots sooner then appears; the cook's next search, within the
+    // cache's 600 ticks, gets the cached pick on the client and the sooner food on the host.
     private async Task<JsonNode> CookAfterRightClickAsync()
     {
         var (cook, stove) = await KitchenAsync(3, "ElectricStove", "CookMealSimple", Potatoes,
             (name, near, distance, rot) => SpawnRottingAsync(name, near, distance, rot, def: Potatoes));
+        var menuTail = new LogTail(client.LogPath);
         await Select(client, cook);
         var menu = await OpenRightClickMenu(client, stove);
         await Select(client);
+        var menuSearch = await MenuSearchAsync(menuTail, cook);
         var sooner = await SpawnRottingAsync("sooner 3", stove, 6, 0.8f, def: Potatoes);
-        var state = Jobs(cook);
-        var picked = await RunUntilStateAsync(state, r => Pick(r, cook, stove) != null, WorkSeconds);
-        var after = await WaitPeersAsync(state, []);
-        return new JsonObject
+        var spawnTick = (int?)(await host.SnapshotAsync(ct))["game_tick"];
+        var next = await NextSearchAsync(await CheckpointAsync(), cook);
+        var evidence = new JsonObject
         {
-            ["menu"] = menu.DeepClone(), ["sooner"] = sooner.DeepClone(), ["pick"] = Pick(picked, cook, stove),
-            ["after"] = Arr(after),
+            ["menu"] = menu.DeepClone(), ["menu_search"] = menuSearch.DeepClone(), ["sooner"] = sooner.DeepClone(),
+            ["spawn_tick"] = spawnTick, ["next"] = Arr(next),
         };
+        RequireInWindow([menuSearch, menuSearch], next, "the menu", evidence);
+        if (Pick(next[0]) != Pick(next[1]))
+        {
+            throw new CaseFailure($"The cook picked differently after the client's menu at tick {Tick(menuSearch)}: the host "
+                + $"{Describe(next[0])}, the client {Describe(next[1])}", evidence);
+        }
+
+        RequireSamePick(next, "sooner 3", "after the menu", evidence);
+        evidence["after"] = Arr(await WaitPeersAsync(Jobs(cook), []));
+        return evidence;
     }
 
-    // The cook picks the food that rots first and starts the bill; the food is destroyed, so the job ends, and the next
-    // search within 600 ticks gets the destroyed stack back from the cache. Whatever the cook already carries goes too:
-    // by the time the runner pauses it may have picked up part of the stack, and would otherwise cook that part without a
-    // new search. So the next pick always comes from a search, and only "near 4" is left for a fresh one to find.
+    // The cook picks the food that rots first and starts the bill; the food is destroyed, and what the cook carries of
+    // it, so the job ends and the cook searches again within the cache's 600 ticks. Only "near 4" is left for a fresh
+    // search to find; the cache answers with the destroyed stack.
     private async Task<JsonNode> CookAfterDestroyAsync()
     {
         var (cook, stove) = await KitchenAsync(4, "ElectricStove", "CookMealSimple", Potatoes,
             (name, near, distance, rot) => SpawnRottingAsync(name, near, distance, rot, def: Potatoes));
-        var state = Jobs(cook);
-        var picked = await RunUntilStateAsync(state, r => Pick(r, cook, stove) != null, WorkSeconds);
-        // "far 4" rots first, so the mod picks it; once the cook carries part of it, the job names that part instead.
-        var first = Pick(picked, cook, stove);
+        var first = await NextSearchAsync(await CheckpointAsync(), cook);
+        RequireSamePick(first, "far 4", "first");
         var offsets = Peers.ToDictionary(p => p, p => LogLength(p));
+        var step = await CheckpointAsync();
         var destroyed = await host.RequestAsync("destroy", "destroyed", new JsonObject
         {
             ["names"] = new JsonArray("far 4"), ["carried_by"] = new JsonArray(cook),
         }, ct);
-        var next = await RunUntilStateAsync(state, r => Pick(r, cook, stove) is { } p && p != "far 4" && p != first, WorkSeconds);
-        var after = await WaitPeersAsync(state, []);
+        var next = await NextSearchAsync(step, cook);
+        var evidence = new JsonObject { ["first"] = Arr(first), ["destroyed"] = destroyed.DeepClone(), ["next"] = Arr(next) };
+        RequireInWindow(first, next, "the first pick", evidence);
+        var stale = next.Where(s => Pick(s) == "far 4").ToList();
+        if (stale.Count > 0)
+        {
+            throw new CaseFailure($"After far 4 was destroyed the cook picked it again: the host {Describe(next[0])}, "
+                + $"the client {Describe(next[1])}", evidence);
+        }
+
+        RequireSamePick(next, "near 4", "after far 4 was destroyed", evidence);
+        evidence["after"] = Arr(await WaitPeersAsync(Jobs(cook), []));
         var errors = Peers.SelectMany(p => NewErrors(p, offsets[p]).Select(e => $"[{p.Role}] {e}")).ToList();
         if (errors.Count > 0)
         {
-            throw new CaseFailure($"{errors.Count} error(s) after the cached food was destroyed: " + string.Join(" | ", errors.Take(3)));
+            throw new CaseFailure($"{errors.Count} error(s) after the cached food was destroyed: " + string.Join(" | ", errors.Take(3)),
+                evidence);
         }
 
-        var nextPick = Pick(next, cook, stove);
-        if (nextPick != "near 4")
-        {
-            throw new CaseFailure($"After far 4 was destroyed the cook picked {nextPick}, not the only food left, near 4");
-        }
+        return evidence;
+    }
 
-        return new JsonObject
+    // A step of a case, taken with the game paused: each peer's log from now, host first, and the host's tick. Only
+    // searches at or after the tick count, so nothing logged before the step can stand in for a search after it.
+    private async Task<(LogTail[] Tails, int Tick)> CheckpointAsync()
+    {
+        LogTail[] tails = [new LogTail(host.LogPath), new LogTail(client.LogPath)];
+        return (tails, (int)(await host.SnapshotAsync(ct))["game_tick"]!);
+    }
+
+    /// <summary>
+    /// Runs the game until each peer logs the worker's first ingredient search that found ingredients and that the
+    /// game tick or a command ran, not a player's interface, then pauses; a search a paused command runs counts too.
+    /// Returns the host's bill_search event, then the client's. Reading the search itself, rather than the worker's job
+    /// once the game pauses, keeps what the case judges the same however far the game runs before it pauses.
+    /// </summary>
+    private async Task<JsonObject[]> NextSearchAsync((LogTail[] Tails, int Tick) step, string worker)
+    {
+        var tails = step.Tails;
+        var found = new JsonObject?[2];
+        var deadline = DateTime.UtcNow.AddSeconds(WorkSeconds);
+        await host.InvokeAsync("resume", ct);
+        try
         {
-            ["picked"] = Job(picked, cook), ["destroyed"] = destroyed.DeepClone(), ["next"] = nextPick, ["after"] = Arr(after),
-        };
+            while (true)
+            {
+                for (var i = 0; i < 2; i++)
+                {
+                    found[i] ??= tails[i].ReadNewLines().Select(SearchEvent)
+                        .FirstOrDefault(e => e != null && (string?)e["pawn"] == worker && (bool?)e["interface"] != true
+                            && (bool?)e["result"] == true && Tick(e) >= step.Tick);
+                }
+
+                if (found[0] != null && found[1] != null)
+                {
+                    return [found[0]!, found[1]!];
+                }
+
+                if (DateTime.UtcNow >= deadline)
+                {
+                    throw new CaseFailure($"{worker} searched for no ingredients in {WorkSeconds} s: host "
+                        + $"{found[0]?.ToJsonString() ?? "none"}, client {found[1]?.ToJsonString() ?? "none"}");
+                }
+
+                await Task.Delay(50, ct);
+            }
+        }
+        finally
+        {
+            await host.InvokeAsync("pause", ct);
+        }
+    }
+
+    // The search the client's right-click menu ran for the worker, with the game paused.
+    private async Task<JsonObject> MenuSearchAsync(LogTail tail, string worker)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (true)
+        {
+            var search = tail.ReadNewLines().Select(SearchEvent)
+                .FirstOrDefault(e => e != null && (string?)e["pawn"] == worker && (bool?)e["interface"] == true);
+            if (search != null)
+            {
+                return search;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                throw new CaseFailure($"The client's right-click menu ran no ingredient search for {worker}");
+            }
+
+            await Task.Delay(100, ct);
+        }
+    }
+
+    private static JsonObject? SearchEvent(string line) =>
+        Peer.ParseEvent(line) is JsonObject e && (string?)e["phase"] == "bill_search" ? e["data"]?.AsObject() : null;
+
+    private static string? Pick(JsonObject search) => (string?)search["pick"];
+
+    private static int Tick(JsonObject search) => (int)search["tick"]!;
+
+    // A search for a failure message: the pick, the tick and where the pick came from.
+    private static string Describe(JsonObject search) => (string?)search["source"] == "cache"
+        ? $"got {Pick(search)} at tick {Tick(search)} from its cache, picked there at tick {(int?)search["cached_at"]}"
+        : $"picked {Pick(search)} at tick {Tick(search)} ({(string?)search["source"]})";
+
+    // The cache answers for 600 ticks after a fresh search. A later search finds afresh on every peer, so the case
+    // could not tell a fix from a missed window: it fails instead.
+    private static void RequireInWindow(JsonObject[] cached, JsonObject[] next, string what, JsonObject? evidence = null)
+    {
+        for (var i = 0; i < 2; i++)
+        {
+            var ticks = Tick(next[i]) - Tick(cached[i]);
+            if (ticks >= CacheTicks)
+            {
+                throw new CaseFailure($"The case missed the cache's window: the {(i == 0 ? "host" : "client")} searched "
+                    + $"{ticks} ticks after {what} (tick {Tick(cached[i])}), not within {CacheTicks}", evidence);
+            }
+        }
+    }
+
+    private static void RequireSamePick(JsonObject[] searches, string expected, string when, JsonObject? evidence = null)
+    {
+        if (searches.Any(s => Pick(s) != expected))
+        {
+            throw new CaseFailure($"The {when} pick is not {expected}: the host {Describe(searches[0])}, the client "
+                + Describe(searches[1]), evidence ?? new JsonObject { ["searches"] = Arr(searches) });
+        }
     }
 
     // A workbench with a bill only a new cooking colonist does, taking only the case's own ingredient, near food or a corpse that keeps fresh and far from one
@@ -208,25 +350,6 @@ internal sealed class SpoilingFirstSuite : CompatSuite
     private static JsonObject Jobs(string worker)
     {
         return new JsonObject { ["jobs"] = new JsonArray(worker) };
-    }
-
-    // The first ingredient of the worker's bill job at the station: still queued, or the one it carries now.
-    private static string? Pick(JsonObject report, string worker, string station)
-    {
-        var job = (report["state"] ?? report)["jobs"]?[worker];
-        if (((string?)job?["def"] != "DoBill") || ((string?)job?["targets"]?[0] != station))
-        {
-            return null;
-        }
-
-        var queued = (job?["queue_b"] as JsonArray)?.FirstOrDefault();
-        return (string?)queued ?? (string?)(job?["targets"] as JsonArray)?.ElementAtOrDefault(1);
-    }
-
-    // The worker's job in a state report, for the evidence: its def, targets and queue.
-    private static JsonNode? Job(JsonObject report, string worker)
-    {
-        return ((report["state"] ?? report)["jobs"]?[worker])?.DeepClone();
     }
 
     private static long LogLength(Peer peer)
