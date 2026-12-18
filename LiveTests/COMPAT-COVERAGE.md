@@ -57,6 +57,32 @@ options in RPG Style Inventory's gear tab. default-mods loads one player's whole
 on a host and a client: compat must initialize for each mod it patches and the colony must run an in-game hour, with no
 error in either log. It takes the player's Workshop copies, including those whose About.xml does not list 1.7.
 
+search-and-rescue tests Search and Rescue (Workshop 3796056278, 0.1.0-alpha.28, 1.6 and 1.7), which compat does not
+patch, for what it promises: a doctor tends the patient who dies soonest, not the nearest. A map component scores every
+responder and patient pair, an urgency that grows as the blood-loss deadline nears against the route, and matches them;
+its work givers hand out vanilla `TendPatient` jobs. Its README says it takes only patients marked with Orders, Search
+and rescue, but that holds only in its `MarkedOnly` mode: in `EmergencyAuto`, the default, it admits unmarked colonists
+who need stabilizing. Each case lays a patient in a sleeping spot 3 cells from a doctor, who does Doctor and the mod's
+Field Rescue work, and another 15 cells away who dies sooner: in one layout a near bruise and a far colonist dying of
+flu, neither urgent for vanilla; in the other two bleeding colonists, both urgent, the far one bleeding out sooner. Each
+case sets `MedicalCoordinationMode` identically on both peers, as it is each player's own setting, lays out while
+paused, makes the doctor not free from the client, lets a quarter in-game hour pass with no one tending, then frees the
+doctor from the client, and compares the doctor's job on both peers. SAR00, the control, admits only marked patients and
+marks none: the doctor's Doctor and Field Rescue work is off for the settle and an allowed area keeps it by the near
+patient, then both are lifted, and the near patient must come first in both layouts. In SAR03 and SAR04, in the default
+mode with no mark, the doctor is drafted for the settle and then undrafted, as after a fight, and the far patient must
+come first. In all three, a doctor standing no nearer the near patient after the settle fails as a layout problem. SAR05
+joins the client mid-game, once before the mod has seen new patients and once while the doctor is on the mod's tend job;
+the mod saves neither its schedule clock nor its assignments, and both peers must give the doctor the same jobs
+afterwards. Cases that free the doctor by turning its work on in the default mode are left out: the mod takes a newly
+free doctor only at its next periodic rebuild, so their pick is a race with the doctor's idle wander, which the mod lost
+in 4 of 26 samples (RIMW-139, the rebuild-interval report). Each case also records the mod's scheduler dump, its
+schedule clock when the doctor is freed and its urgency for both patients, and runs on to the end of the doctor's first
+tend. Against 15cc583, built against the game's assemblies, on 2026-12-19 (runs 20261219-002429 and 20261219-003215):
+all four pass in both runs. SAR00 takes the near patient in both layouts, SAR03 and SAR04 the far one on the undraft
+tick, and in SAR05 both peers give the doctor the same jobs in both parts. The peers agree throughout. So the mod works
+in multiplayer and its triage is usually right; its gap is an idle doctor's first tend, as above.
+
 | # | Mod | Subscribers | 1.7 | DLC | Source | Compat patch | Suite |
 |---|---|---|---|---|---|---|---|
 | 1 | HugsLib | 2,504,985 | port | | [1.7 port, PR #118](https://github.com/UnlimitedHugs/RimworldHugsLib/pull/118) | `HugsLib.cs` | hugslib (load) |
