@@ -85,23 +85,23 @@ internal sealed class SpoilingFirstSuite : CompatSuite
         Func<string, string, int, float, Task<JsonObject>> spawn)
     {
         var (worker, station) = await KitchenAsync(n, bench, recipe, ingredient, spawn);
-        var first = await NextSearchAsync(await CheckpointAsync(), worker);
+        var first = await NextBillSearchAsync(await BillSearchCheckpointAsync(), worker, WorkSeconds);
         RequireSamePick(first, "far " + n, "first");
         var sooner = await spawn("sooner " + n, station, 6, 0.8f);
         var join = await WarmJoinAsync();
-        var step = await CheckpointAsync();
+        var step = await BillSearchCheckpointAsync();
         var ended = await host.RequestAsync("end job", "job_ended", new JsonObject { ["pawn"] = worker }, ct);
-        var next = await NextSearchAsync(step, worker);
+        var next = await NextBillSearchAsync(step, worker, WorkSeconds);
         var evidence = new JsonObject
         {
             ["first"] = Arr(first), ["sooner"] = sooner.DeepClone(), ["warm_join"] = join, ["ended"] = ended.DeepClone(),
             ["next"] = Arr(next),
         };
         RequireInWindow(first, next, "the first pick", evidence);
-        if (Pick(next[0]) != Pick(next[1]))
+        if (BillSearches.Pick(next[0]) != BillSearches.Pick(next[1]))
         {
-            throw new CaseFailure($"After the warm join the peers picked differently: the host {Describe(next[0])}, the "
-                + $"client {Describe(next[1])}", evidence);
+            throw new CaseFailure("After the warm join the peers picked differently: the host "
+                + $"{BillSearches.Describe(next[0])}, the client {BillSearches.Describe(next[1])}", evidence);
         }
 
         RequireSamePick(next, "sooner " + n, "after the warm join", evidence);
@@ -123,17 +123,18 @@ internal sealed class SpoilingFirstSuite : CompatSuite
         var menuSearch = await MenuSearchAsync(menuTail, cook);
         var sooner = await SpawnRottingAsync("sooner 3", stove, 6, 0.8f, def: Potatoes);
         var spawnTick = (int?)(await host.SnapshotAsync(ct))["game_tick"];
-        var next = await NextSearchAsync(await CheckpointAsync(), cook);
+        var next = await NextBillSearchAsync(await BillSearchCheckpointAsync(), cook, WorkSeconds);
         var evidence = new JsonObject
         {
             ["menu"] = menu.DeepClone(), ["menu_search"] = menuSearch.DeepClone(), ["sooner"] = sooner.DeepClone(),
             ["spawn_tick"] = spawnTick, ["next"] = Arr(next),
         };
         RequireInWindow([menuSearch, menuSearch], next, "the menu", evidence);
-        if (Pick(next[0]) != Pick(next[1]))
+        if (BillSearches.Pick(next[0]) != BillSearches.Pick(next[1]))
         {
-            throw new CaseFailure($"The cook picked differently after the client's menu at tick {Tick(menuSearch)}: the host "
-                + $"{Describe(next[0])}, the client {Describe(next[1])}", evidence);
+            throw new CaseFailure("The cook picked differently after the client's menu at tick "
+                + $"{BillSearches.Tick(menuSearch)}: the host {BillSearches.Describe(next[0])}, the client "
+                + BillSearches.Describe(next[1]), evidence);
         }
 
         RequireSamePick(next, "sooner 3", "after the menu", evidence);
@@ -148,22 +149,22 @@ internal sealed class SpoilingFirstSuite : CompatSuite
     {
         var (cook, stove) = await KitchenAsync(4, "ElectricStove", "CookMealSimple", Potatoes,
             (name, near, distance, rot) => SpawnRottingAsync(name, near, distance, rot, def: Potatoes));
-        var first = await NextSearchAsync(await CheckpointAsync(), cook);
+        var first = await NextBillSearchAsync(await BillSearchCheckpointAsync(), cook, WorkSeconds);
         RequireSamePick(first, "far 4", "first");
         var offsets = Peers.ToDictionary(p => p, p => LogLength(p));
-        var step = await CheckpointAsync();
+        var step = await BillSearchCheckpointAsync();
         var destroyed = await host.RequestAsync("destroy", "destroyed", new JsonObject
         {
             ["names"] = new JsonArray("far 4"), ["carried_by"] = new JsonArray(cook),
         }, ct);
-        var next = await NextSearchAsync(step, cook);
+        var next = await NextBillSearchAsync(step, cook, WorkSeconds);
         var evidence = new JsonObject { ["first"] = Arr(first), ["destroyed"] = destroyed.DeepClone(), ["next"] = Arr(next) };
         RequireInWindow(first, next, "the first pick", evidence);
-        var stale = next.Where(s => Pick(s) == "far 4").ToList();
+        var stale = next.Where(s => BillSearches.Pick(s) == "far 4").ToList();
         if (stale.Count > 0)
         {
-            throw new CaseFailure($"After far 4 was destroyed the cook picked it again: the host {Describe(next[0])}, "
-                + $"the client {Describe(next[1])}", evidence);
+            throw new CaseFailure("After far 4 was destroyed the cook picked it again: the host "
+                + $"{BillSearches.Describe(next[0])}, the client {BillSearches.Describe(next[1])}", evidence);
         }
 
         RequireSamePick(next, "near 4", "after far 4 was destroyed", evidence);
@@ -178,64 +179,13 @@ internal sealed class SpoilingFirstSuite : CompatSuite
         return evidence;
     }
 
-    // A step of a case, taken with the game paused: each peer's log from now, host first, and the host's tick. Only
-    // searches at or after the tick count, so nothing logged before the step can stand in for a search after it.
-    private async Task<(LogTail[] Tails, int Tick)> CheckpointAsync()
-    {
-        LogTail[] tails = [new LogTail(host.LogPath), new LogTail(client.LogPath)];
-        return (tails, (int)(await host.SnapshotAsync(ct))["game_tick"]!);
-    }
-
-    /// <summary>
-    /// Runs the game until each peer logs the worker's first ingredient search that found ingredients and that the
-    /// game tick or a command ran, not a player's interface, then pauses; a search a paused command runs counts too.
-    /// Returns the host's bill_search event, then the client's. Reading the search itself, rather than the worker's job
-    /// once the game pauses, keeps what the case judges the same however far the game runs before it pauses.
-    /// </summary>
-    private async Task<JsonObject[]> NextSearchAsync((LogTail[] Tails, int Tick) step, string worker)
-    {
-        var tails = step.Tails;
-        var found = new JsonObject?[2];
-        var deadline = DateTime.UtcNow.AddSeconds(WorkSeconds);
-        await host.InvokeAsync("resume", ct);
-        try
-        {
-            while (true)
-            {
-                for (var i = 0; i < 2; i++)
-                {
-                    found[i] ??= tails[i].ReadNewLines().Select(SearchEvent)
-                        .FirstOrDefault(e => e != null && (string?)e["pawn"] == worker && (bool?)e["interface"] != true
-                            && (bool?)e["result"] == true && Tick(e) >= step.Tick);
-                }
-
-                if (found[0] != null && found[1] != null)
-                {
-                    return [found[0]!, found[1]!];
-                }
-
-                if (DateTime.UtcNow >= deadline)
-                {
-                    throw new CaseFailure($"{worker} searched for no ingredients in {WorkSeconds} s: host "
-                        + $"{found[0]?.ToJsonString() ?? "none"}, client {found[1]?.ToJsonString() ?? "none"}");
-                }
-
-                await Task.Delay(50, ct);
-            }
-        }
-        finally
-        {
-            await host.InvokeAsync("pause", ct);
-        }
-    }
-
     // The search the client's right-click menu ran for the worker, with the game paused.
     private async Task<JsonObject> MenuSearchAsync(LogTail tail, string worker)
     {
         var deadline = DateTime.UtcNow.AddSeconds(15);
         while (true)
         {
-            var search = tail.ReadNewLines().Select(SearchEvent)
+            var search = tail.ReadNewLines().Select(BillSearches.Event)
                 .FirstOrDefault(e => e != null && (string?)e["pawn"] == worker && (bool?)e["interface"] == true);
             if (search != null)
             {
@@ -251,39 +201,29 @@ internal sealed class SpoilingFirstSuite : CompatSuite
         }
     }
 
-    private static JsonObject? SearchEvent(string line) =>
-        Peer.ParseEvent(line) is JsonObject e && (string?)e["phase"] == "bill_search" ? e["data"]?.AsObject() : null;
-
-    private static string? Pick(JsonObject search) => (string?)search["pick"];
-
-    private static int Tick(JsonObject search) => (int)search["tick"]!;
-
-    // A search for a failure message: the pick, the tick and where the pick came from.
-    private static string Describe(JsonObject search) => (string?)search["source"] == "cache"
-        ? $"got {Pick(search)} at tick {Tick(search)} from its cache, picked there at tick {(int?)search["cached_at"]}"
-        : $"picked {Pick(search)} at tick {Tick(search)} ({(string?)search["source"]})";
-
     // The cache answers for 600 ticks after a fresh search. A later search finds afresh on every peer, so the case
     // could not tell a fix from a missed window: it fails instead.
     private static void RequireInWindow(JsonObject[] cached, JsonObject[] next, string what, JsonObject? evidence = null)
     {
         for (var i = 0; i < 2; i++)
         {
-            var ticks = Tick(next[i]) - Tick(cached[i]);
+            var ticks = BillSearches.Tick(next[i]) - BillSearches.Tick(cached[i]);
             if (ticks >= CacheTicks)
             {
                 throw new CaseFailure($"The case missed the cache's window: the {(i == 0 ? "host" : "client")} searched "
-                    + $"{ticks} ticks after {what} (tick {Tick(cached[i])}), not within {CacheTicks}", evidence);
+                    + $"{ticks} ticks after {what} (tick {BillSearches.Tick(cached[i])}), not within {CacheTicks}",
+                    evidence);
             }
         }
     }
 
     private static void RequireSamePick(JsonObject[] searches, string expected, string when, JsonObject? evidence = null)
     {
-        if (searches.Any(s => Pick(s) != expected))
+        if (searches.Any(s => BillSearches.Pick(s) != expected))
         {
-            throw new CaseFailure($"The {when} pick is not {expected}: the host {Describe(searches[0])}, the client "
-                + Describe(searches[1]), evidence ?? new JsonObject { ["searches"] = Arr(searches) });
+            throw new CaseFailure($"The {when} pick is not {expected}: the host {BillSearches.Describe(searches[0])}, "
+                + $"the client {BillSearches.Describe(searches[1])}",
+                evidence ?? new JsonObject { ["searches"] = Arr(searches) });
         }
     }
 

@@ -9,7 +9,14 @@ namespace LiveTests.Runner;
 /// DLC active the case is BLOCKED rather than run, and the run can still pass. A later case that uses what a DLC case
 /// set up must name that DLC too.
 /// </summary>
-internal sealed record ModCase(string Id, string Name, Func<Task<JsonNode>> Run, params Dlc[] Needs);
+internal sealed record ModCase(string Id, string Name, Func<Task<JsonNode>> Run, params Dlc[] Needs)
+{
+    /// <summary>
+    /// Why the case cannot show what it tests on any game today, such as a setting the game never consults. The case is
+    /// then BLOCKED with this reason rather than run, and the suite goes on to the next.
+    /// </summary>
+    public string? BlockedBecause { get; init; }
+}
 
 /// <summary>
 /// Multiplayer Compatibility against one mod. Every suite starts by joining and checking that compat initialized for
@@ -85,6 +92,12 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     {
         for (var i = 0; i < AllCases.Count; i++)
         {
+            if (AllCases[i].BlockedBecause is { } reason)
+            {
+                Block(i, reason);
+                continue;
+            }
+
             try
             {
                 await Step(Cases[i].Id, AllCases[i].Run, AllCases[i].Needs);
@@ -95,6 +108,17 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
                 await ResyncAsync();
             }
         }
+    }
+
+    // Reports a case BLOCKED for its own reason, without running it.
+    private void Block(int index, string reason)
+    {
+        var result = Cases[index];
+        RunStatus.Current.CaseStarted(result);
+        result.Status = "BLOCKED";
+        result.Detail = reason;
+        RunStatus.Current.CaseEnded();
+        Console.WriteLine($"[{index + 1}/{Cases.Count}] {result.Id} {result.Name} ... BLOCKED: {reason}");
     }
 
     /// <summary>
@@ -366,6 +390,61 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
                 }
 
                 await Task.Delay(500, ct);
+            }
+        }
+        finally
+        {
+            await host.InvokeAsync("pause", ct);
+        }
+    }
+
+    /// <summary>
+    /// A step of a bill case, taken with the game paused: each peer's log from now, host first, and the host's tick.
+    /// Only searches at or after the tick count, so nothing logged before the step can stand in for a search after it.
+    /// </summary>
+    protected async Task<(LogTail[] Tails, int Tick)> BillSearchCheckpointAsync()
+    {
+        LogTail[] tails = [new LogTail(host.LogPath), new LogTail(client.LogPath)];
+        return (tails, (int)(await host.SnapshotAsync(ct))["game_tick"]!);
+    }
+
+    /// <summary>
+    /// Runs the game until each peer logs the worker's first ingredient search since the step that found ingredients
+    /// and that the game tick or a command ran, not a player's interface, then pauses; a search a paused command runs
+    /// counts too. Returns the host's bill_search event, then the client's (see <see cref="BillSearches"/>). Reading
+    /// the search itself, rather than the worker's job once the game pauses, keeps what a case judges the same however
+    /// far the game runs before it pauses, or a desync stops it.
+    /// </summary>
+    protected async Task<JsonObject[]> NextBillSearchAsync((LogTail[] Tails, int Tick) step, string worker,
+        int timeoutSeconds)
+    {
+        var found = new JsonObject?[2];
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        await host.InvokeAsync("resume", ct);
+        try
+        {
+            while (true)
+            {
+                for (var i = 0; i < 2; i++)
+                {
+                    found[i] ??= step.Tails[i].ReadNewLines().Select(BillSearches.Event)
+                        .FirstOrDefault(e => (e != null) && ((string?)e["pawn"] == worker)
+                            && ((bool?)e["interface"] != true) && ((bool?)e["result"] == true)
+                            && (BillSearches.Tick(e) >= step.Tick));
+                }
+
+                if ((found[0] != null) && (found[1] != null))
+                {
+                    return [found[0]!, found[1]!];
+                }
+
+                if (DateTime.UtcNow >= deadline)
+                {
+                    throw new CaseFailure($"{worker} searched for no ingredients in {timeoutSeconds} s: host "
+                        + $"{found[0]?.ToJsonString() ?? "none"}, client {found[1]?.ToJsonString() ?? "none"}");
+                }
+
+                await Task.Delay(50, ct);
             }
         }
         finally

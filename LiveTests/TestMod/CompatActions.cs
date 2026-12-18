@@ -24,6 +24,7 @@ public static partial class Actions
         RegisterDefensivePositions();
         RegisterQualityBuilder();
         RegisterOneSpot();
+        RegisterModSettings();
     }
 
     static partial void RegisterFixtures();
