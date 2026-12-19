@@ -83,6 +83,21 @@ all four pass in both runs. SAR00 takes the near patient in both layouts, SAR03 
 tick, and in SAR05 both peers give the doctor the same jobs in both parts. The peers agree throughout. So the mod works
 in multiplayer and its triage is usually right; its gap is an idle doctor's first tend, as above.
 
+search-and-rescue-race, search-and-rescue-m1 and search-and-rescue-m2 are not checks of compat but a record of
+RIMW-139's before/after comparison of Search and Rescue's rebuild timing, kept so it can be repeated. They are listed
+only when the environment variable `LIVETESTS_SAR_MEASURE` is 1, so `all` and the default list leave them out, and each
+runs its own games to stay under vanilla's log limit. Each starts with SARbuild, which records the sha256 of the Search
+and Rescue dll each peer loaded. The race suite turns the doctor's work on after the settle in the five cases left out
+above (SAR01, SAR02, SAR01m and SAR02m marked from Orders, SAR01a in `AllTending`); M1 has a busy doctor building a bed
+when three bleeding patients appear, and records the mod's decisions and schedule clock at each job change; M2 repeats
+the toggle race at seven settles. On the unmodified mod (15cc583) the race cases flip from run to run: the doctor took
+the near patient first in 4 of 26 idle samples (20261218-120953, -122032, -123450 and -141228), and M1 got the mod's
+order for 7 of 8 first tends (20261218-140120, -142339, -152102). On the patched build,
+RimWorld-mods-patches/SearchAndRescue#1, all 20 samples went the mod's way: the race cases 10 of 10 (20261218-144409,
+-151423), M2 7 of 7 (20261218-150052) and M1 3 of 3 (20261218-145334). The recovered code was run again on the patched
+build (4fb14c3, dll d8ba3813…) on 2026-12-19: the race suite 8 of 8 and M1 6 of 6 in 20261219-005149, whose M2 suite
+stopped at its join (RIMW-138), and M2 10 of 10 in 20261219-010558.
+
 | # | Mod | Subscribers | 1.7 | DLC | Source | Compat patch | Suite |
 |---|---|---|---|---|---|---|---|
 | 1 | HugsLib | 2,504,985 | port | | [1.7 port, PR #118](https://github.com/UnlimitedHugs/RimworldHugsLib/pull/118) | `HugsLib.cs` | hugslib (load) |

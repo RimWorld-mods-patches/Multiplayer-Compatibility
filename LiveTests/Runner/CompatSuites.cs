@@ -52,5 +52,8 @@ internal static partial class Suites
         SearchAndRescueSuite.Definition,
         // A player's whole mod list rather than one mod.
         DefaultModsSuite.Definition,
+        // A record of RIMW-139's comparison of Search and Rescue's rebuild timing, listed only when
+        // LIVETESTS_SAR_MEASURE is 1, so "all" leaves it out.
+        .. SearchAndRescueSuite.MeasureDefinitions(),
     ]);
 }

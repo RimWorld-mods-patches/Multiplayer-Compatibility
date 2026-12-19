@@ -1,7 +1,10 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using HarmonyLib;
 using LudeonTK;
@@ -64,6 +67,27 @@ public static partial class Actions
             schedule_dirty = (bool)AccessTools.Field(type, "scheduleDirty").GetValue(coordinator),
             schedule_not_before_tick = (int)AccessTools.Field(type, "scheduleNotBeforeTick").GetValue(coordinator),
         });
+    }
+
+    /// <summary>
+    /// The Search and Rescue dll this peer loaded: the mod's root folder, the dll's path and its sha256, so a
+    /// measurement names its build. For example {}.
+    /// </summary>
+    [DebugAction(Category, "Live: sar build", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void SarBuildRequest()
+    {
+        var mod = LoadedModManager.RunningMods.FirstOrDefault(m => string.Equals(m.PackageId, "ch4acko3.searchandrescue",
+            StringComparison.OrdinalIgnoreCase));
+        Require(mod != null, "Search and Rescue is not loaded");
+        var dll = Directory.GetFiles(mod.RootDir, "SearchAndRescue.dll", SearchOption.AllDirectories).FirstOrDefault();
+        Require(dll != null, $"No SearchAndRescue.dll under {mod.RootDir}");
+        string sha;
+        using (var stream = File.OpenRead(dll))
+        {
+            sha = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        }
+
+        Emit("sar_build", new { root = mod.RootDir, dll, sha256 = sha });
     }
 
     // A patient's block in the dump: its "target=" line and the indented lines under it, up to the next target.

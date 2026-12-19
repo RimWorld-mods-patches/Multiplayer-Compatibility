@@ -24,7 +24,7 @@ namespace LiveTests.Runner;
 /// case sets the mode identically on both peers, as it is each player's own setting, records the mod's schedule clock
 /// when the doctor is freed, and, for evidence only, runs on until the doctor's first tend job ends.
 /// </summary>
-internal sealed class SearchAndRescueSuite : CompatSuite
+internal sealed partial class SearchAndRescueSuite : CompatSuite
 {
     // Game ticks the doctor has to start its first tend job once the game runs, and the wall-clock seconds to wait.
     private const int PickTicks = 1000;
@@ -314,6 +314,11 @@ internal sealed class SearchAndRescueSuite : CompatSuite
 
     protected override IEnumerable<ModCase> ModCases()
     {
+        if (_measure is { } set)
+        {
+            return MeasureCases(set);
+        }
+
         return
         [
             new("SAR00", "Control: admitting only marked patients and with none marked, the doctor tends the near patient "
@@ -460,7 +465,8 @@ internal sealed class SearchAndRescueSuite : CompatSuite
 
     // The game runs until the doctor starts its first tend job; both peers must report the same one, at the same tick,
     // with the same saved Search and Rescue state.
-    private async Task<JsonNode> FirstPatientAsync(string part, Layout layout, string mode, bool draftedFirst = false)
+    private async Task<JsonNode> FirstPatientAsync(string part, Layout layout, string mode, bool draftedFirst = false,
+        bool marked = false, int settleTicks = SettleTicks)
     {
         var names = new Picked(part);
         var control = mode == MarkedOnly;
@@ -488,13 +494,14 @@ internal sealed class SearchAndRescueSuite : CompatSuite
                 await RestrictAsync(names.Doctor, area);
             }
 
-            var settle = await SettleAsync(names, layout);
+            var marks = marked ? await MarkAsync(names) : null;
+            var settle = await SettleAsync(names, layout, settleTicks);
             var freed = await FreeDoctorAsync(names, draftedFirst);
             var pick = await RunToPickAsync(names);
             var evidence = new JsonObject
             {
                 ["mode"] = mode, ["mode_before"] = Modes(before), ["laid_out"] = laid.DeepClone(), ["settle"] = settle,
-                ["freed"] = freed,
+                ["marks"] = marks, ["freed"] = freed,
                 // When the doctor looked for work after it was free: its first job since that is not idling, with the
                 // tick it was first seen and its target.
                 ["first_work_job_after_freed"] = pick.Jobs.FirstOrDefault(j => !Idle((string?)j!["def"]))?.DeepClone(),
@@ -567,7 +574,7 @@ internal sealed class SearchAndRescueSuite : CompatSuite
 
     // The settle: the game runs a fixed span while the doctor is not free. No one may tend either patient meanwhile, not
     // the doctor and not a patient itself, and the layout must still hold at its end, the doctor nearer the near patient.
-    private async Task<JsonObject> SettleAsync(Picked names, Layout layout)
+    private async Task<JsonObject> SettleAsync(Picked names, Layout layout, int settleTicks = SettleTicks)
     {
         var state = new JsonObject { ["jobs"] = new JsonArray(names.Doctor, names.Near, names.Far) };
         var start = (int)(await host.RequestAsync("state", "state", (JsonObject)state.DeepClone(), ct))["tick"]!;
@@ -582,12 +589,12 @@ internal sealed class SearchAndRescueSuite : CompatSuite
                 }
             }
 
-            return (int)r["tick"]! >= (start + SettleTicks);
+            return (int)r["tick"]! >= (start + settleTicks);
         }, PickSeconds);
         var patients = await PatientsAsync(host, names);
         var settle = new JsonObject
         {
-            ["ticks"] = SettleTicks, ["from"] = start, ["to"] = (int)settled["tick"]!, ["tends"] = tends,
+            ["ticks"] = settleTicks, ["from"] = start, ["to"] = (int)settled["tick"]!, ["tends"] = tends,
             ["doctor_job"] = settled["jobs"]?[names.Doctor]?.DeepClone(), ["patients"] = patients.DeepClone(),
         };
         if (tends.Count > 0)
