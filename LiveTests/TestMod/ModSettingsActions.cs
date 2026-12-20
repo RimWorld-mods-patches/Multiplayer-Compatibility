@@ -26,7 +26,6 @@ public static partial class Actions
     {
         Sync.RegisterSyncMethod(typeof(Actions), nameof(BuildRoom));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnVisitor));
-        Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnPlayerAnimal));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SetHomeAt));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(PlaceMeal));
         StateGroups["rooms"] = RoomsState;
@@ -221,49 +220,6 @@ public static partial class Actions
         }
 
         return lords;
-    }
-
-    /// <summary>
-    /// Spawns "name", a player animal of the pawn kind "kind", "distance" cells or a little more from the named thing
-    /// "near", on every peer. With "cut" above 0 it has a fresh cut of that severity on its main body part, and lies
-    /// down under anesthetic, so a doctor tends it where it lies. For example {"name": "dog", "kind": "Husky", "near":
-    /// "doctor", "distance": 4, "cut": 8}.
-    /// </summary>
-    [DebugAction(Category, "Live: player animal", allowedGameStates = AllowedGameStates.PlayingOnMap)]
-    public static void SpawnPlayerAnimalRequest()
-    {
-        var request = Request();
-        var kind = DefDatabase<PawnKindDef>.GetNamedSilentFail(Str(request, "kind") ?? "");
-        Require(kind is { RaceProps.Animal: true }, $"{Str(request, "kind")} is no animal's pawn kind");
-        var cut = request.TryGetProperty("cut", out var value) ? value.GetSingle() : 0f;
-        SpawnPlayerAnimal(Str(request, "name"), kind.defName, Str(request, "near"), Int(request, "distance", 4), cut);
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void SpawnPlayerAnimal(string name, string kindName, string near, int distance, float cut)
-    {
-        RequireSynchronized("Spawning must be synchronized");
-        Require((name != null) && !Named.ids.ContainsKey(name), $"{name ?? "An animal without a name"} already exists");
-        var center = NamedThing(near);
-        Require(center is { Spawned: true }, $"{near} is not spawned");
-        var kind = DefDatabase<PawnKindDef>.GetNamed(kindName);
-        var pawn = PawnGenerator.GeneratePawn(new PawnGenerationRequest(kind, Faction.OfPlayer));
-        var cell = FreeCellAt(center, distance, distance + 6);
-        GenSpawn.Spawn(pawn, cell, center.Map);
-        if (cut > 0f)
-        {
-            var part = pawn.RaceProps.body.corePart;
-            var hediff = HediffMaker.MakeHediff(HediffDefOf.Cut, pawn, part);
-            hediff.Severity = cut;
-            pawn.health.AddHediff(hediff, part);
-            pawn.health.AddHediff(HediffDefOf.Anesthetic);
-        }
-
-        Named.ids[name] = pawn.thingIDNumber;
-        Emit("spawned", new
-        {
-            name, id = pawn.thingIDNumber, cell = cell.ToString(), bleeding = pawn.health.hediffSet.BleedRateTotal,
-        });
     }
 
     /// <summary>

@@ -115,7 +115,7 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
 - Medical Tab's patch also handles [Medical Tab - Continued](https://steamcommunity.com/sharedfiles/filedetails/?id=3658588582).
   [RunAndGun - Continued](https://steamcommunity.com/sharedfiles/filedetails/?id=3562365100) has its own patch,
   `RunandGunContinued.cs`. Both continuations have a 1.7 tag. Check the package ID before attributing results.
-- `default-mods` (RIMW-40) loads 63 Workshop mods, checks nine compat registrations and covers an hour of play,
+- `default-mods` (RIMW-40) loads 62 Workshop mods, checks nine compat registrations and covers an hour of play,
   a view switch, a rejoin and configuration sync. `warm-join` (RIMW-30) runs the same list for a day with three
   rejoins. Both include Pick Up And Haul. RIMW-39 plans a colony hauling check. RIMW-150 targets the mod's
   haulable list and unload order specifically.
