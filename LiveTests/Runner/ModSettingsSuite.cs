@@ -19,7 +19,6 @@ internal sealed class ModSettingsSuite : CompatSuite
     private const string FullArmor = "stevezero.fullarmorhandsfeet";
     private const string DestroyItem = "garwel.destroyitem";
     private const string TradingSpot = "tradingpost.programmerlily.com";
-    private const string TreatDyingFirst = "dogard.treatdyingfirst";
     private const string CookSpoilingFirst = "dogard.cookspoilingfirst";
     private const string CommonSense = "avilmask.commonsense";
     private const string XmlExtensions = "imranfish.xmlextensions";
@@ -49,14 +48,6 @@ internal sealed class ModSettingsSuite : CompatSuite
 
     // Wall-clock seconds a case lets a worker reach its job at normal speed.
     private const int WorkSeconds = 180;
-
-    // Treat Dying First reorders WorkGiver_Tend.PotentialWorkThingsGlobal. WorkGiver_Tend is not Prioritized, so
-    // JobGiver_Work takes ClosestThingReachable: a region search for the closest patient, with the list only as the
-    // fallback after the region scan, where the closest still wins. The order breaks only exact distance ties beyond
-    // the scan, which no fixed layout holds on every map. The case's layout is kept for when that changes.
-    private const string TendOrderUnused = "Treat Dying First's order never decides the patient on RimWorld 1.7: "
-        + "vanilla tends the closest reachable patient (WorkGiver_Tend is not Prioritized), so the setting has no "
-        + "effect to compare, on or off";
 
     // Common Sense's separate meals only turns a stack RimWorld allows into one it refuses. It refuses human meat,
     // which vanilla's HumanMeat merge tag already keeps apart, and ingredients whose meat has a negative "ate as
@@ -92,7 +83,6 @@ internal sealed class ModSettingsSuite : CompatSuite
             new(FullArmor, "Full Armor - Hands and Feet", Workshop + "3530977354"),
             new(DestroyItem, "Destroy Item", Workshop + "2423311270"),
             new(TradingSpot, "[PL] Trading Spot", Workshop + "3507108484", AnyGameVersion: true),
-            new(TreatDyingFirst, "Treat Dying First", Workshop + "3636672522", AnyGameVersion: true),
             new(CookSpoilingFirst, "Cook Spoiling First", Workshop + "3613496333", AnyGameVersion: true),
             new(CommonSense, "Common Sense", Workshop + "1561769193"),
             new(ChemfuelXp, "Chemfuel Production Gives XP", Workshop + "3539076000", AnyGameVersion: true),
@@ -114,8 +104,6 @@ internal sealed class ModSettingsSuite : CompatSuite
                 new XElement("instantDestruction", "True")),
             [TradingSpot + ":SettingsController"] = Settings("TradingSpot.Settings",
                 new XElement("TradingSpot.VisitorsGotoTradeSpot", "False")),
-            [TreatDyingFirst + ":TreatDyingFirstMod"] = Settings("TreatDyingFirst.TreatDyingFirstSettings",
-                new XElement("modEnabled", "False")),
             [CookSpoilingFirst + ":CookSpoilingFirstMod"] = Settings("CookSpoilingFirst.CookSpoilingFirstSettings",
                 new XElement("restrictToHomeZone", "False")),
             [CommonSense + ":CommonSense"] = Settings("CommonSense.Settings", new XElement("separate_meals", "False")),
@@ -164,12 +152,6 @@ internal sealed class ModSettingsSuite : CompatSuite
             new("SET07a", "Trading Spot's visitors setting, off for the client at start, is the host's after config "
                 + "sync: the visitors' chill spot agrees",
                 () => AtJoinAsync(TradingSpot, () => VisitorsAsync("a", false))),
-            new("SET08a", "Treat Dying First, off for the client at start, is the host's after config sync: the "
-                + "doctor's first patient agrees",
-                () => AtJoinAsync(TreatDyingFirst, () => FirstPatientAsync("a", false)))
-            {
-                BlockedBecause = TendOrderUnused,
-            },
             new("SET09a", "Cook Spoiling First's home-zone limit, off for the client at start, is the host's after "
                 + "config sync: the cook's pick agrees",
                 () => AtJoinAsync(CookSpoilingFirst, () => CookPickAsync("a", false))),
@@ -197,11 +179,6 @@ internal sealed class ModSettingsSuite : CompatSuite
             new("SET07b", "Client turns off Trading Spot's visitors setting mid-game; a visitor lord's chill spot "
                 + "agrees",
                 () => MidGameAsync(() => VisitorsAsync("b", true))),
-            new("SET08b", "Client turns off Treat Dying First mid-game; the doctor's first patient agrees",
-                () => MidGameAsync(() => FirstPatientAsync("b", true)))
-            {
-                BlockedBecause = TendOrderUnused,
-            },
             new("SET09b", "Client turns off Cook Spoiling First's home-zone limit mid-game; the cook's pick agrees",
                 () => MidGameAsync(() => CookPickAsync("b", true))),
             new("SET10b", "Client turns off Common Sense's separate meals mid-game; a meal put down on an insect-meat "
@@ -566,55 +543,6 @@ internal sealed class ModSettingsSuite : CompatSuite
             await Task.Delay(200, ct);
         }
 
-    }
-
-    // SET08 (BLOCKED, see TendOrderUnused): a doctor and two downed, bleeding player animals, one near with a light
-    // cut, one dying further away. Treat Dying First orders the tend work giver's patients, animals only with "include
-    // pets", set on both peers for the case and back to what each had afterwards.
-    private async Task<JsonNode> FirstPatientAsync(string part, bool midGame)
-    {
-        var spot = $"set08{part} spot";
-        var doctor = $"set08{part} doctor";
-        var near = $"set08{part} near";
-        var dying = $"set08{part} dying";
-        await host.InvokeAsync("pause", ct);
-        var includePets = new Dictionary<Peer, JsonNode?>();
-        try
-        {
-            await SetOnBothAsync(TreatDyingFirst, "includePets", true, includePets);
-            await host.RequestAsync("work off", "work_off", new JsonObject { ["work"] = "Doctor" }, ct);
-            await Spawn((spot, "SleepingSpot"));
-            await host.RequestAsync("colonist", "spawned", new JsonObject
-            {
-                ["name"] = doctor, ["near"] = spot, ["work"] = new JsonArray("Doctor"), ["only"] = true, ["joy"] = 1,
-            }, ct);
-            await host.RequestAsync("player animal", "spawned", new JsonObject
-            {
-                ["name"] = near, ["kind"] = "Husky", ["near"] = doctor, ["distance"] = 3, ["cut"] = 3,
-            }, ct);
-            await host.RequestAsync("player animal", "spawned", new JsonObject
-            {
-                ["name"] = dying, ["kind"] = "Husky", ["near"] = doctor, ["distance"] = 12, ["cut"] = 18,
-            }, ct);
-            await WaitInspect(i => Spawned(i, doctor) && Spawned(i, near) && Spawned(i, dying));
-            var set = midGame ? await SetSetting(client, TreatDyingFirst, "modEnabled", false) : null;
-            var state = new JsonObject { ["jobs"] = new JsonArray(doctor) };
-            var (tending, pair) = await NamingDivergenceAsync(state, async () =>
-            {
-                var first = await RunUntilStateAsync(state, r => (string?)r["jobs"]?[doctor]?["def"] == "TendPatient",
-                    WorkSeconds);
-                return (first, await WaitPeersAsync(state, []));
-            });
-            return new JsonObject
-            {
-                ["first_patient"] = (string?)tending["jobs"]?[doctor]?["targets"]?[0], ["set"] = set?.DeepClone(),
-                ["state"] = Arr(pair),
-            };
-        }
-        finally
-        {
-            await RestoreOnBothAsync(TreatDyingFirst, "includePets", includePets);
-        }
     }
 
     // SET09: a cook's bill takes potatoes. Fresh ones lie near the stove in the home area, ones that rot sooner lie
