@@ -26,8 +26,7 @@ namespace LiveTests.Runner;
 /// </summary>
 internal sealed class SearchAndRescueSuite : CompatSuite
 {
-    // Lower case, as the runner reads a mod folder's package ID and compares it exactly (RIMW-142).
-    private const string SearchAndRescue = "ch4acko3.searchandrescue";
+    private const string SearchAndRescue = "CH4AcKO3.SearchAndRescue";
 
     private const string Mode = "MedicalCoordinationMode";
 
