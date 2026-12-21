@@ -3,10 +3,11 @@ using System.Text.Json.Nodes;
 namespace LiveTests.Runner;
 
 /// <summary>
-/// Defensive Positions: saving and clearing a colonist's positions, advanced mode and squads. Compat has no patch for
-/// the mod: its button and hotkeys change its map and world components on the peer that uses them, so a position, the
-/// mode or a squad one player sets exists in that player's game only. Sending pawns starts a vanilla ordered job,
-/// which Multiplayer syncs, so the difference shows when one player sends a pawn to a position the other saved.
+/// Defensive Positions: saving and clearing a colonist's positions, advanced mode and squads. The mod's button and
+/// hotkeys change its map and world components from the interface; compat syncs saving and clearing a position, the
+/// advanced-mode toggle and assigning or clearing a squad, so what one player sets exists in both games. Sending pawns
+/// starts a vanilla ordered job, which Multiplayer syncs, so a pawn sent to a position the other player saved goes to
+/// that cell on both peers. Selecting a squad and moving the camera stay local.
 /// </summary>
 internal sealed class DefensivePositionsSuite : CompatSuite
 {
@@ -20,7 +21,8 @@ internal sealed class DefensivePositionsSuite : CompatSuite
 
     private const string ToggleKey = "DefPos_context_toggleAdvanced";
 
-    private const string SendJob = "DPDraftToPosition";
+    // Alice walks 3 cells back to her saved one: ample at normal speed.
+    private const int ArriveSeconds = 60;
 
     // Names are saved in the host's game, so a warm join after a failed case keeps them.
     private bool _named;
@@ -42,8 +44,7 @@ internal sealed class DefensivePositionsSuite : CompatSuite
 
     protected override string Prefix => "DP";
 
-    // Compat has no patch for Defensive Positions, so it logs no initialization for it.
-    protected override string[] CompatFor => [];
+    protected override string[] CompatFor => ["gondragon.defensivepositions"];
 
     protected override bool ResyncAfterFailure => true;
 
@@ -58,60 +59,90 @@ internal sealed class DefensivePositionsSuite : CompatSuite
         ];
     }
 
-    // The assign option saves the cell on the clicking peer only.
+    // The client's assign option saves the cell; both peers must have it.
     private async Task<JsonNode> SavePositionAsync()
     {
         await DraftedColonistsAsync();
-        await DpGizmoAsync(client, Alice, 0, AssignKey);
+        await LandedAsync(() => DpGizmoAsync(client, Alice, 0, AssignKey));
         return await SameStateAsync();
     }
 
-    // The host's send finds no saved position on its own peer, so it sends no job at all.
+    // The host sends alice to the slot the client saved: on both peers she must walk back to that cell.
     private async Task<JsonNode> SendToSavedAsync()
     {
         await DraftedColonistsAsync();
-        await DpGizmoAsync(client, Alice, 0, AssignKey);
-        var saved = (await DpStateAsync(client))["positions"]?[Alice]?["0"]?.DeepClone()
-            ?? throw new CaseFailure("The client's assign option saved no position for alice");
+        // The save reads alice's cell when its command runs: it must have run before she is moved.
+        await LandedAsync(() => DpGizmoAsync(client, Alice, 0, AssignKey));
+        var savedOn = new[] { await DpStateAsync(host), await DpStateAsync(client) }
+            .Select(s => s["positions"]?[Alice]?["0"]?.DeepClone()).ToArray();
+        var saved = savedOn[1] ?? throw new CaseFailure("The client's assign option saved no position for alice");
+        if (!JsonNode.DeepEquals(savedOn[0], saved))
+        {
+            throw new CaseFailure($"alice's slot 0 differs: host {savedOn[0]?.ToJsonString() ?? "missing"}, client {saved.ToJsonString()}");
+        }
         await host.RequestAsync("teleport", "teleported", new JsonObject { ["thing"] = Alice, ["dx"] = 3, ["dz"] = 0 }, ct);
         await WaitPair();
         var sent = await DpGizmoAsync(host, Alice, 0, click: "left");
         if ((bool?)sent["had_position"] != true)
         {
-            throw new CaseFailure($"The host's slot 0 for alice is empty, so its send gave no job; the client saved {saved.ToJsonString()}");
+            throw new CaseFailure($"The host's slot 0 for alice is empty, so its send moves no one; the client saved {saved.ToJsonString()}");
         }
 
-        var state = new JsonObject { ["jobs"] = new JsonArray(Alice) };
-        var pair = await WaitState(state, s => (string?)s["jobs"]?[Alice]?["def"] == SendJob);
-        var evidence = new JsonObject { ["saved"] = saved, ["state"] = Arr(pair) };
-        // Both peers must path to the cell the client saved, which a job reports as IntVec3.ToString().
-        var cell = $"({saved[0]}, 0, {saved[1]})";
-        var wrong = new List<string>();
-        foreach (var (peer, s) in new[] { (host, pair[0]), (client, pair[1]) })
+        // The outcome only: the game runs until alice stands on the saved cell on both peers, then pauses, and the
+        // paused peers must agree on where she stands. The mod walks her to the standable cell nearest the saved one
+        // (RCellFinder.BestOrderedGotoDestNear), which is the saved cell itself: she stood there when it was saved, and
+        // nothing has been placed on it since.
+        var request = new JsonObject { ["cells"] = new JsonArray(Alice), ["jobs"] = new JsonArray(Alice) };
+        await host.InvokeAsync("resume", ct);
+        try
         {
-            var target = (string?)s["jobs"]?[Alice]?["targets"]?[0];
-            if (target != cell)
+            var deadline = DateTime.UtcNow.AddSeconds(ArriveSeconds);
+            while (true)
             {
-                wrong.Add($"the {peer.Role}'s alice goes to {target ?? "no cell"}");
+                var states = new[]
+                {
+                    await host.RequestAsync("state", "state", (JsonObject)request.DeepClone(), ct),
+                    await client.RequestAsync("state", "state", (JsonObject)request.DeepClone(), ct),
+                };
+                if (states.All(st => JsonNode.DeepEquals(st["cells"]?[Alice], saved)))
+                {
+                    break;
+                }
+
+                if (DateTime.UtcNow >= deadline)
+                {
+                    throw new CaseFailure($"alice did not reach the saved cell {saved.ToJsonString()} on both peers in {ArriveSeconds} s: "
+                        + $"host {Where(states[0])}, client {Where(states[1])}");
+                }
+
+                await Task.Delay(500, ct);
             }
         }
-
-        if (wrong.Count > 0)
+        finally
         {
-            throw new CaseFailure($"alice does not go to the client's saved cell {cell}: " + string.Join("; ", wrong), evidence);
+            await host.InvokeAsync("pause", ct);
         }
 
+        var evidence = new JsonObject { ["saved"] = saved, ["arrived"] = Arr(await WaitState(request)) };
         return evidence;
     }
 
-    // The mode toggle is scheduled on the clicking peer and applied in its map component's next tick.
+    // Where alice stands on a peer and what she is doing, for a failure.
+    private static string Where(JsonObject state)
+    {
+        var cell = state["cells"]?[Alice]?.ToJsonString() ?? "not spawned";
+        var job = (string?)state["jobs"]?[Alice]?["def"] ?? "no job";
+        return $"at {cell}, {job}";
+    }
+
+    // The client's mode toggle is scheduled and applied in the map component's next tick; both peers must switch.
     private async Task<JsonNode> AdvancedSlotAsync()
     {
         await DraftedColonistsAsync();
-        await DpGizmoAsync(client, Alice, 0, ToggleKey);
+        await LandedAsync(() => DpGizmoAsync(client, Alice, 0, ToggleKey));
         await RunUntilModeSwitchedAsync();
         // The panel's slots count from 0; the one labelled 3 is slot 2.
-        var saved = await DpGizmoAsync(client, Alice, 2, AssignKey);
+        var saved = await LandedAsync(() => DpGizmoAsync(client, Alice, 2, AssignKey));
         if ((string?)saved["gizmo"] != "Gizmo_QuadButtonPanel")
         {
             throw new CaseFailure("The client's button stayed in basic mode after the toggle: " + saved.ToJsonString());
@@ -120,12 +151,12 @@ internal sealed class DefensivePositionsSuite : CompatSuite
         return await SameStateAsync();
     }
 
-    // Ctrl+1 stores the squad on the client; the host's 1 finds no squad 1 and selects nothing.
+    // Ctrl+1 stores the squad from the client's selection; the host's 1 must then select the same two.
     private async Task<JsonNode> SquadAsync()
     {
         await DraftedColonistsAsync();
         await Select(client, Alice, Bob);
-        await client.RequestAsync("dp squad key", "dp_squad_key", new JsonObject { ["squad"] = 1, ["control"] = true }, ct);
+        await LandedAsync(() => client.RequestAsync("dp squad key", "dp_squad_key", new JsonObject { ["squad"] = 1, ["control"] = true }, ct));
         await Select(host);
         var pressed = await host.RequestAsync("dp squad key", "dp_squad_key", new JsonObject { ["squad"] = 1, ["control"] = false }, ct);
         var states = new[] { await DpStateAsync(host), await DpStateAsync(client) };
@@ -208,6 +239,32 @@ internal sealed class DefensivePositionsSuite : CompatSuite
         }
 
         return Arr(states);
+    }
+
+    // Runs a client action that sends a synced command, and waits until both peers have received a command since, so
+    // both have run it: the host gets the client's command from the server a moment after the client sends it. Any
+    // command counts, as in ReplaceStuffSuite; if a background one ever lands in between, match the sync method instead.
+    private async Task<JsonObject> LandedAsync(Func<Task<JsonObject>> act)
+    {
+        var before = (await WaitPair()).Select(v => (int?)v["received_commands"] ?? 0).ToArray();
+        var result = await act();
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (true)
+        {
+            var pair = new[] { await host.SnapshotAsync(ct), await client.SnapshotAsync(ct) };
+            var missing = new[] { host.Role, client.Role }.Where((_, i) => ((int?)pair[i]["received_commands"] ?? 0) <= before[i]).ToList();
+            if (missing.Count == 0)
+            {
+                return result;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                throw new CaseFailure($"The client's command was not received by the {string.Join(" and the ", missing)} in 30 s");
+            }
+
+            await Task.Delay(250, ct);
+        }
     }
 
     private Task<JsonObject> DpStateAsync(Peer peer)

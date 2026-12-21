@@ -126,6 +126,7 @@ internal sealed class DefaultModsSuite : CompatSuite
         "unlimitedhugs.allowtool",
         "memegoddess.buildfrominventory",
         "avilmask.commonsense",
+        "gondragon.defensivepositions",
         "haplo.miscellaneous.training",
         "mehni.pickupandhaul",
         "hatti.qualitybuilder",
