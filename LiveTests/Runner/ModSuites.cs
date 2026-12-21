@@ -368,14 +368,14 @@ internal sealed class QualityBuilderSuite : CompatSuite
 
     // The default applies when a blueprint spawns, and its frame takes the blueprint's setting, so the new "frame" of
     // the ticket is a blueprint here. The settings window changes only the clicking peer's map settings.
+    // The client's settings reach the host as synced commands a moment after it sends them, and a blueprint takes the
+    // map's default when it is placed, so the host places bed2 only once both peers hold the client's settings.
     private async Task<JsonNode> MapDefaultAsync()
     {
         await host.InvokeAsync("pause", ct);
         await client.RequestAsync("qb map settings", "qb_map_settings", new JsonObject { ["quality"] = "Excellent" }, ct);
+        var settings = await MapSettingsAsync();
         await host.RequestAsync("blueprint", "placed", new JsonObject { ["name"] = "bed2", ["def"] = "Bed" }, ct);
-        var settings = new[] { await QbStateAsync(host), await QbStateAsync(client) };
-        settings[0].Remove("kicks");
-        settings[1].Remove("kicks");
         try
         {
             var pair = await WaitInspect(i => MinQuality(Saved(i, "bed2")) == "Excellent", timeoutSeconds: 15);
@@ -383,9 +383,35 @@ internal sealed class QualityBuilderSuite : CompatSuite
         }
         catch (TimeoutException e)
         {
-            var differences = Acceptance.Differences(settings[0], settings[1], host.Role, client.Role);
-            throw new CaseFailure($"bed2 did not get the client's Excellent on both peers ({e.Message}); the map settings differ: "
-                + string.Join("; ", differences), Arr(settings));
+            throw new CaseFailure($"bed2 did not get the client's Excellent on both peers ({e.Message})", Arr(settings));
+        }
+    }
+
+    /// <summary>Waits until both peers use the map's settings with the client's Excellent; returns both peers' settings.</summary>
+    private async Task<JsonObject[]> MapSettingsAsync()
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (true)
+        {
+            var settings = new[] { await QbStateAsync(host), await QbStateAsync(client) };
+            foreach (var s in settings)
+            {
+                s.Remove("kicks");
+            }
+
+            if (settings.All(s => (bool?)s["use_map_settings"] == true && (string?)s["default_min_quality"] == "Excellent"))
+            {
+                return settings;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                var differences = Acceptance.Differences(settings[0], settings[1], host.Role, client.Role);
+                throw new CaseFailure("The client's map settings did not reach both peers in 15 s: "
+                    + (differences.Count == 0 ? "neither peer has them" : string.Join("; ", differences)), Arr(settings));
+            }
+
+            await Task.Delay(250, ct);
         }
     }
 
