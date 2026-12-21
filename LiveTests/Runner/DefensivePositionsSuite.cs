@@ -21,7 +21,8 @@ internal sealed class DefensivePositionsSuite : CompatSuite
 
     private const string ToggleKey = "DefPos_context_toggleAdvanced";
 
-    private const string SendJob = "DPDraftToPosition";
+    // Alice walks 3 cells back to her saved one: ample at normal speed.
+    private const int ArriveSeconds = 60;
 
     // Names are saved in the host's game, so a warm join after a failed case keeps them.
     private bool _named;
@@ -66,7 +67,7 @@ internal sealed class DefensivePositionsSuite : CompatSuite
         return await SameStateAsync();
     }
 
-    // The host sends alice to the slot the client saved: both peers must path to that cell.
+    // The host sends alice to the slot the client saved: on both peers she must walk back to that cell.
     private async Task<JsonNode> SendToSavedAsync()
     {
         await DraftedColonistsAsync();
@@ -84,30 +85,54 @@ internal sealed class DefensivePositionsSuite : CompatSuite
         var sent = await DpGizmoAsync(host, Alice, 0, click: "left");
         if ((bool?)sent["had_position"] != true)
         {
-            throw new CaseFailure($"The host's slot 0 for alice is empty, so its send gave no job; the client saved {saved.ToJsonString()}");
+            throw new CaseFailure($"The host's slot 0 for alice is empty, so its send moves no one; the client saved {saved.ToJsonString()}");
         }
 
-        var state = new JsonObject { ["jobs"] = new JsonArray(Alice) };
-        var pair = await WaitState(state, s => (string?)s["jobs"]?[Alice]?["def"] == SendJob);
-        var evidence = new JsonObject { ["saved"] = saved, ["state"] = Arr(pair) };
-        // Both peers must path to the cell the client saved, which a job reports as IntVec3.ToString().
-        var cell = $"({saved[0]}, 0, {saved[1]})";
-        var wrong = new List<string>();
-        foreach (var (peer, s) in new[] { (host, pair[0]), (client, pair[1]) })
+        // The outcome only: the game runs until alice stands on the saved cell on both peers, then pauses, and the
+        // paused peers must agree on where she stands. The mod walks her to the standable cell nearest the saved one
+        // (RCellFinder.BestOrderedGotoDestNear), which is the saved cell itself: she stood there when it was saved, and
+        // nothing has been placed on it since.
+        var request = new JsonObject { ["cells"] = new JsonArray(Alice), ["jobs"] = new JsonArray(Alice) };
+        await host.InvokeAsync("resume", ct);
+        try
         {
-            var target = (string?)s["jobs"]?[Alice]?["targets"]?[0];
-            if (target != cell)
+            var deadline = DateTime.UtcNow.AddSeconds(ArriveSeconds);
+            while (true)
             {
-                wrong.Add($"the {peer.Role}'s alice goes to {target ?? "no cell"}");
+                var states = new[]
+                {
+                    await host.RequestAsync("state", "state", (JsonObject)request.DeepClone(), ct),
+                    await client.RequestAsync("state", "state", (JsonObject)request.DeepClone(), ct),
+                };
+                if (states.All(st => JsonNode.DeepEquals(st["cells"]?[Alice], saved)))
+                {
+                    break;
+                }
+
+                if (DateTime.UtcNow >= deadline)
+                {
+                    throw new CaseFailure($"alice did not reach the saved cell {saved.ToJsonString()} on both peers in {ArriveSeconds} s: "
+                        + $"host {Where(states[0])}, client {Where(states[1])}");
+                }
+
+                await Task.Delay(500, ct);
             }
         }
-
-        if (wrong.Count > 0)
+        finally
         {
-            throw new CaseFailure($"alice does not go to the client's saved cell {cell}: " + string.Join("; ", wrong), evidence);
+            await host.InvokeAsync("pause", ct);
         }
 
+        var evidence = new JsonObject { ["saved"] = saved, ["arrived"] = Arr(await WaitState(request)) };
         return evidence;
+    }
+
+    // Where alice stands on a peer and what she is doing, for a failure.
+    private static string Where(JsonObject state)
+    {
+        var cell = state["cells"]?[Alice]?.ToJsonString() ?? "not spawned";
+        var job = (string?)state["jobs"]?[Alice]?["def"] ?? "no job";
+        return $"at {cell}, {job}";
     }
 
     // The client's mode toggle is scheduled and applied in the map component's next tick; both peers must switch.

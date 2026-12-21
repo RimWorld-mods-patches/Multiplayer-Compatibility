@@ -18,8 +18,25 @@ public static partial class Actions
 {
     private const string DpNamespace = "DefensivePositions.";
 
-    // Defensive Positions has no synchronized fixture of its own yet; one added here gives this a body.
     static partial void RegisterDefensivePositions();
+
+    static partial void RegisterDefensivePositions()
+    {
+        StateGroups["cells"] = CellsState;
+    }
+
+    // Each named thing's cell, as [x, z], or null when it is not spawned: where a pawn sent to a saved position stands.
+    private static object CellsState(System.Text.Json.JsonElement names)
+    {
+        var cells = new Dictionary<string, object>();
+        foreach (var name in Names(names))
+        {
+            var thing = NamedThing(name);
+            cells[name] = thing is { Spawned: true } ? new[] { thing.Position.x, thing.Position.z } : null;
+        }
+
+        return cells;
+    }
 
     /// <summary>
     /// What Defensive Positions holds on this peer: advanced mode and the last advanced slot used (world component),
