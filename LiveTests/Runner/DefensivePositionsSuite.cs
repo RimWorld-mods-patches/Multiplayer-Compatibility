@@ -3,10 +3,11 @@ using System.Text.Json.Nodes;
 namespace LiveTests.Runner;
 
 /// <summary>
-/// Defensive Positions: saving and clearing a colonist's positions, advanced mode and squads. Compat has no patch for
-/// the mod: its button and hotkeys change its map and world components on the peer that uses them, so a position, the
-/// mode or a squad one player sets exists in that player's game only. Sending pawns starts a vanilla ordered job,
-/// which Multiplayer syncs, so the difference shows when one player sends a pawn to a position the other saved.
+/// Defensive Positions: saving and clearing a colonist's positions, advanced mode and squads. The mod's button and
+/// hotkeys change its map and world components from the interface; compat syncs saving and clearing a position, the
+/// advanced-mode toggle and assigning or clearing a squad, so what one player sets exists in both games. Sending pawns
+/// starts a vanilla ordered job, which Multiplayer syncs, so a pawn sent to a position the other player saved goes to
+/// that cell on both peers. Selecting a squad and moving the camera stay local.
 /// </summary>
 internal sealed class DefensivePositionsSuite : CompatSuite
 {
@@ -42,8 +43,7 @@ internal sealed class DefensivePositionsSuite : CompatSuite
 
     protected override string Prefix => "DP";
 
-    // Compat has no patch for Defensive Positions, so it logs no initialization for it.
-    protected override string[] CompatFor => [];
+    protected override string[] CompatFor => ["gondragon.defensivepositions"];
 
     protected override bool ResyncAfterFailure => true;
 
@@ -58,7 +58,7 @@ internal sealed class DefensivePositionsSuite : CompatSuite
         ];
     }
 
-    // The assign option saves the cell on the clicking peer only.
+    // The client's assign option saves the cell; both peers must have it.
     private async Task<JsonNode> SavePositionAsync()
     {
         await DraftedColonistsAsync();
@@ -66,7 +66,7 @@ internal sealed class DefensivePositionsSuite : CompatSuite
         return await SameStateAsync();
     }
 
-    // The host's send finds no saved position on its own peer, so it sends no job at all.
+    // The host sends alice to the slot the client saved: both peers must path to that cell.
     private async Task<JsonNode> SendToSavedAsync()
     {
         await DraftedColonistsAsync();
@@ -110,7 +110,7 @@ internal sealed class DefensivePositionsSuite : CompatSuite
         return evidence;
     }
 
-    // The mode toggle is scheduled on the clicking peer and applied in its map component's next tick.
+    // The client's mode toggle is scheduled and applied in the map component's next tick; both peers must switch.
     private async Task<JsonNode> AdvancedSlotAsync()
     {
         await DraftedColonistsAsync();
@@ -126,7 +126,7 @@ internal sealed class DefensivePositionsSuite : CompatSuite
         return await SameStateAsync();
     }
 
-    // Ctrl+1 stores the squad on the client; the host's 1 finds no squad 1 and selects nothing.
+    // Ctrl+1 stores the squad from the client's selection; the host's 1 must then select the same two.
     private async Task<JsonNode> SquadAsync()
     {
         await DraftedColonistsAsync();
