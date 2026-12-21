@@ -4,9 +4,11 @@ namespace LiveTests.Runner;
 
 /// <summary>
 /// Build From Inventory: colonists deliver construction materials from their own and other colonists' inventories.
-/// Compat does not patch it. The mod keeps a map component that caches, per tick, whether a faction's pawns hold an
-/// item, and clears it only at the end of the tick; a right-click menu built between ticks can fill it on one peer, so
-/// a delivery job searched in the next tick can see stale availability on that peer only.
+/// On 1.7 vanilla's GenConstruct.CanGetResources_NewTemp turns such a delivery down before the mod's patch runs; compat
+/// asks the mod's inventory check there too. The mod keeps a map component that caches, per tick, whether a faction's
+/// pawns hold an item, and clears it only at the end of the tick; a right-click menu built between ticks would fill it on
+/// one peer, so a delivery job searched in the next tick could see stale availability on that peer only. Compat counts
+/// without the cache from the interface.
 /// </summary>
 internal sealed class BuildFromInventorySuite : CompatSuite
 {
@@ -34,8 +36,7 @@ internal sealed class BuildFromInventorySuite : CompatSuite
 
     protected override string Prefix => "BFI";
 
-    // Compat has no patch for the mod, so it reports none.
-    protected override string[] CompatFor => [];
+    protected override string[] CompatFor => ["memegoddess.buildfrominventory"];
 
     protected override IEnumerable<ModCase> ModCases()
     {

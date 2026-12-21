@@ -124,6 +124,7 @@ internal sealed class DefaultModsSuite : CompatSuite
     [
         "unlimitedhugs.hugslib",
         "unlimitedhugs.allowtool",
+        "memegoddess.buildfrominventory",
         "avilmask.commonsense",
         "haplo.miscellaneous.training",
         "mehni.pickupandhaul",
