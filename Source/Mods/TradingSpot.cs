@@ -64,7 +64,8 @@ public class TradingSpot
         return _settings ??= _modSettings(LoadedModManager.GetMod(_modType));
     }
 
-    // The mod writes the setting into the spot's def itself, but only at startup and as its settings window closes.
+    // The mod writes the setting into the spot's def itself, but only at startup, on load and as its settings window
+    // closes.
     private static void ApplyWorkSetting()
     {
         if (_applyWorkSetting == null)

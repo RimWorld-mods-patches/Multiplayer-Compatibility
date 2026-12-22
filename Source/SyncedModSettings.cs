@@ -30,12 +30,8 @@ internal sealed class SyncedModSettings
 
     private static readonly List<SyncedModSettings> Mods = [];
 
-    // Multiplayer's world component whose game the values below belong to; null outside multiplayer. Loading a game,
-    // which Multiplayer also does for every joining player, replaces it.
-    private static object _worldComp;
-
     // The saved text of every value, those of mods that are not loaded included.
-    private static SortedDictionary<string, string> _saved = new(StringComparer.Ordinal);
+    private static readonly SortedDictionary<string, string> _saved = new(StringComparer.Ordinal);
 
     private static AccessTools.FieldRef<object, Faction> _spectatorFaction;
     private static FastInvokeHandler _isReplay;
@@ -153,16 +149,17 @@ internal sealed class SyncedModSettings
     public bool IsActive => _default != null;
 
     /// <summary>
-    /// The multiplayer game being played, for telling it from another one; null outside multiplayer. Reloading the game
-    /// makes it another one.
+    /// The multiplayer game being played, for telling it from another one: Multiplayer's world component, whose game the
+    /// values belong to. Null outside multiplayer. Loading a game, which Multiplayer also does for every joining player,
+    /// replaces it.
     /// </summary>
-    public static object Session => _worldComp;
+    public static object Session { get; private set; }
 
     /// <summary>
     /// Whether the settings window must draw its copy of shared settings: in every multiplayer game, one without values
     /// included, where nobody may change them.
     /// </summary>
-    public bool OwnsWindow => _shared && _worldComp != null;
+    public bool OwnsWindow => _shared && Session != null;
 
     /// <summary>Whether this player may change the shared settings.</summary>
     public bool CanChangeShared => _default != null && MP.IsHosting;
@@ -216,7 +213,7 @@ internal sealed class SyncedModSettings
 
     private static void PostSetFaction(object __instance, Faction faction)
     {
-        if (ReferenceEquals(__instance, _worldComp))
+        if (ReferenceEquals(__instance, Session))
         {
             Install(faction);
         }
@@ -231,7 +228,7 @@ internal sealed class SyncedModSettings
     // Runs several times for each pawn's tick, so it must stay cheap: it returns once the record is the one in place.
     private static void Install(Faction faction)
     {
-        if (_worldComp == null || faction == null)
+        if (Session == null || faction == null)
         {
             return;
         }
@@ -279,7 +276,7 @@ internal sealed class SyncedModSettings
         var game = AccessTools.DeclaredField(multiplayer, "game").GetValue(null);
         var worldComp = AccessTools.Field(game.GetType(), "worldComp").GetValue(game);
         // A save hosted again was loaded as a replay, with the values saved in it.
-        if (!ReferenceEquals(worldComp, _worldComp))
+        if (!ReferenceEquals(worldComp, Session))
         {
             Begin(worldComp);
         }
@@ -300,7 +297,7 @@ internal sealed class SyncedModSettings
     {
         if (Scribe.mode == LoadSaveMode.Saving)
         {
-            if (ReferenceEquals(__instance, _worldComp))
+            if (ReferenceEquals(__instance, Session))
             {
                 Save();
             }
@@ -316,7 +313,7 @@ internal sealed class SyncedModSettings
 
     private static void Begin(object worldComp)
     {
-        _worldComp = worldComp;
+        Session = worldComp;
         _saved.Clear();
         foreach (var mod in Mods)
         {
@@ -488,7 +485,7 @@ internal sealed class SyncedModSettings
     // Multiplayer has no game any more here, so this uses nothing of it.
     private static void PostStopMultiplayer()
     {
-        _worldComp = null;
+        Session = null;
         _saved.Clear();
         foreach (var mod in Mods)
         {
@@ -663,7 +660,7 @@ internal sealed class SyncedModSettings
         }
 
         // A spectator has no colony whose settings to change.
-        if (!_shared && faction == _spectatorFaction(_worldComp))
+        if (!_shared && faction == _spectatorFaction(Session))
         {
             return;
         }
@@ -731,7 +728,7 @@ internal sealed class SyncedModSettings
         }
 
         mod.EditsLanded(mod.EditsKey(faction), token);
-        if (mod._shared || faction == _spectatorFaction(_worldComp)
+        if (mod._shared || faction == _spectatorFaction(Session)
             || !mod.TryChange(mod.RecordOf(faction.loadID), names, values, out var record))
         {
             Log.Warning($"MPCompat :: Refused a change to the settings of {modId}");
