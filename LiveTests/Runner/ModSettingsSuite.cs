@@ -964,31 +964,6 @@ internal sealed class ModSettingsSuite : CompatSuite
             other: "instantDestruction=True, destructionSpeed=2, maxDestroyers=7");
     }
 
-    // Uses the controls of a mod's settings window on one peer, one in each draw, then closes it.
-    private async Task<JsonObject> UseSettingsAsync(Peer peer, string mod, (string Control, JsonNode Value)[] steps,
-        int idle = 0, bool hold = false, JsonObject? state = null)
-    {
-        var request = new JsonObject
-        {
-            ["mod"] = mod, ["idle"] = idle, ["hold"] = hold,
-            ["steps"] = new JsonArray(steps.Select(s => (JsonNode?)new JsonObject
-            {
-                ["control"] = s.Control, ["value"] = s.Value.DeepClone(),
-            }).ToArray()),
-        };
-        if (state != null)
-        {
-            request["state"] = state;
-        }
-
-        // The answer belongs to the event it came in; a case adds a copy to its evidence.
-        var used = (JsonObject)(await peer.RequestAsync("use settings", "settings_used", request, ct,
-            timeoutSeconds: 30)).DeepClone();
-        return (string?)used["missing"] is { } missing
-            ? throw new CaseFailure($"The settings window of {mod} drew no control \"{missing}\"", used)
-            : used;
-    }
-
     // Waits until a setting has this value on both peers: a change made in the window is a command, which lands later.
     private async Task WaitSettingAsync(string mod, string field, string value, int timeoutSeconds = 20)
     {
