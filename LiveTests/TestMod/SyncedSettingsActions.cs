@@ -1,0 +1,300 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using HarmonyLib;
+using LudeonTK;
+using Multiplayer.Client;
+using Multiplayer.Client.Factions;
+using RimWorld;
+using UnityEngine;
+using Verse;
+
+namespace LiveTests;
+
+// A mod's settings window used as a player uses it, for settings compat makes part of the game: it changes a control
+// while the window draws, which is where compat looks for changes. The harness's own setting action writes the field
+// before the window opens.
+public static partial class Actions
+{
+    // How many times the window may draw before the request gives up on a control it never drew.
+    private const int ControlDraws = 300;
+
+    // A player colony that exists only for SettingsColonies: it is in no faction list, so it changes nothing else.
+    private const int OtherColony = 990000121;
+
+    private static readonly Queue<(string Control, JsonElement Value)> ControlSteps = new();
+    private static readonly List<object> ControlsUsed = [];
+    private static Dialog_ModSettings controlWindow;
+    private static bool controlsHooked, controlUsedThisDraw, controlWindowDrawing;
+    private static int controlDrawsLeft, controlIdleDraws, controlDraws;
+
+    private static void RegisterSyncedSettings()
+    {
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(SettingsColonies));
+        StateGroups["settings_colonies"] = _ => colonyReads.ToArray();
+        // Patched before anything calls them, so that no caller can have them inlined.
+        var synced = AccessTools.TypeByName("Multiplayer.Compat.SyncedModSettings");
+        if (synced != null)
+        {
+            GuiHarmony.Patch(AccessTools.Method(synced, "IsMouseHeld"),
+                postfix: new HarmonyMethod(typeof(Actions), nameof(HoldMouse)));
+            GuiHarmony.Patch(AccessTools.Method(synced, "ChangeSettings"),
+                postfix: new HarmonyMethod(typeof(Actions), nameof(CountSettingsCommand)));
+        }
+    }
+
+    private static bool mouseHeld;
+    private static int settingsCommands;
+
+    // The mouse button cannot be pressed from here, so compat is told it is held while a request drags a slider.
+    private static void HoldMouse(ref bool __result)
+    {
+        __result |= mouseHeld;
+    }
+
+    // The method also runs, and is skipped, on the peer that sends the command.
+    private static void CountSettingsCommand()
+    {
+        if (Multiplayer.Client.Multiplayer.ExecutingCmds)
+        {
+            settingsCommands++;
+        }
+    }
+
+    /// <summary>How many changes to synced settings have run on this peer since its game started.</summary>
+    [DebugAction(Category, "Live: settings commands", allowedGameStates = AllowedGameStates.Playing)]
+    public static void SettingsCommands()
+    {
+        Emit("settings_commands", new { count = settingsCommands });
+    }
+
+    // What the last SettingsColonies read on this peer.
+    private static List<string> colonyReads = [];
+
+    /// <summary>
+    /// Changes the settings compat keeps for "mod" for this player's colony, "values" by setting name, with the command
+    /// its settings window sends.
+    /// </summary>
+    [DebugAction(Category, "Live: colony settings", allowedGameStates = AllowedGameStates.Playing)]
+    public static void ColonySettings()
+    {
+        RequireInterface("Send the change from the interface, like the settings window");
+        var request = Request();
+        var values = request.GetProperty("values").EnumerateObject().ToList();
+        AccessTools.Method("Multiplayer.Compat.SyncedModSettings:ChangeSettings").Invoke(null,
+        [
+            Str(request, "mod"), values.Select(v => v.Name).ToArray(), values.Select(v => v.Value.GetString()).ToArray(),
+            "test",
+        ]);
+        Emit("colony_settings", new { });
+    }
+
+    /// <summary>
+    /// Opens the settings window of "mod" (a package ID) on this peer, uses its controls and closes it. "steps" lists
+    /// what to do, one step in each draw: "control" is the start of a control's label, and "value" what it gives the
+    /// window, a bool for a checkbox and a number for a slider. "idle" is how many more times the window then draws
+    /// untouched, and with "hold" the mouse button counts as held until the window closes, as in a slider's drag. For
+    /// example {"mod": "author.mymod", "steps": [{"control": "Fast mode", "value": true}], "idle": 5}.
+    /// </summary>
+    [DebugAction(Category, "Live: use settings", allowedGameStates = AllowedGameStates.Playing)]
+    public static void UseSettings()
+    {
+        RequireInterface("Change settings from the interface, like a player");
+        Require(controlWindow == null && settingWindow == null, "A settings window is still open");
+        var request = Request();
+        var mod = ModHandle(Str(request, "mod"));
+        ControlSteps.Clear();
+        ControlsUsed.Clear();
+        foreach (var step in request.GetProperty("steps").EnumerateArray())
+        {
+            ControlSteps.Enqueue((Str(step, "control"), step.GetProperty("value")));
+        }
+
+        controlIdleDraws = request.TryGetProperty("idle", out var idle) ? idle.GetInt32() : 0;
+        controlDrawsLeft = ControlDraws;
+        controlDraws = 0;
+        mouseHeld = Flag(request, "hold");
+        HookControls();
+        controlWindow = new Dialog_ModSettings(mod);
+        Find.WindowStack.Add(controlWindow);
+    }
+
+    private static void HookControls()
+    {
+        if (controlsHooked)
+        {
+            return;
+        }
+
+        GuiHarmony.Patch(AccessTools.Method(typeof(Dialog_ModSettings), nameof(Dialog_ModSettings.DoWindowContents)),
+            prefix: new HarmonyMethod(typeof(Actions), nameof(ControlWindowDrawing)),
+            postfix: new HarmonyMethod(typeof(Actions), nameof(ControlWindowDrawn)));
+        GuiHarmony.Patch(AccessTools.Method(typeof(Widgets), nameof(Widgets.CheckboxLabeled)),
+            postfix: new HarmonyMethod(typeof(Actions), nameof(UseCheckbox)));
+        GuiHarmony.Patch(AccessTools.Method(typeof(Listing_Standard), nameof(Listing_Standard.SliderLabeled)),
+            postfix: new HarmonyMethod(typeof(Actions), nameof(UseSlider)));
+        controlsHooked = true;
+    }
+
+    private static void ControlWindowDrawing(Dialog_ModSettings __instance)
+    {
+        controlWindowDrawing = ReferenceEquals(__instance, controlWindow);
+        controlUsedThisDraw = false;
+    }
+
+    private static void UseCheckbox(string label, ref bool checkOn)
+    {
+        if (TakeStep(label, out var value))
+        {
+            ControlsUsed.Add(new { control = label, before = checkOn, after = value.GetBoolean() });
+            checkOn = value.GetBoolean();
+        }
+    }
+
+    private static void UseSlider(string label, ref float __result)
+    {
+        if (TakeStep(label, out var value))
+        {
+            ControlsUsed.Add(new { control = label, before = __result, after = value.GetSingle() });
+            __result = value.GetSingle();
+        }
+    }
+
+    // One step in each draw, so that the mod and compat see every change on its own.
+    private static bool TakeStep(string label, out JsonElement value)
+    {
+        value = default;
+        if (!controlWindowDrawing || controlUsedThisDraw || ControlSteps.Count == 0 || label == null
+            || !label.StartsWith(ControlSteps.Peek().Control, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        value = ControlSteps.Dequeue().Value;
+        controlUsedThisDraw = true;
+        return true;
+    }
+
+    private static void ControlWindowDrawn(Dialog_ModSettings __instance)
+    {
+        if (!ReferenceEquals(__instance, controlWindow))
+        {
+            return;
+        }
+
+        controlWindowDrawing = false;
+        controlDraws++;
+        controlDrawsLeft--;
+        string missing = null;
+        if (ControlSteps.Count > 0)
+        {
+            if (controlDrawsLeft > 0)
+            {
+                return;
+            }
+
+            missing = ControlSteps.Peek().Control;
+        }
+        else if (!controlUsedThisDraw && controlIdleDraws-- > 0)
+        {
+            return;
+        }
+        else if (controlUsedThisDraw)
+        {
+            // Close in a later draw, as a player does.
+            return;
+        }
+
+        var window = controlWindow;
+        controlWindow = null;
+        window.Close(doCloseSound: false);
+        mouseHeld = false;
+        Emit("settings_used", new { used = ControlsUsed.ToArray(), draws = controlDraws, missing });
+    }
+
+    /// <summary>
+    /// On every peer, gives a second colony of its own values for the settings compat keeps for "mod", "values" by
+    /// setting name, and switches from this colony to the other and back the ways Multiplayer does, nested. Reports the
+    /// values of the static fields of "settings" (a type) in each colony, and what a switch costs.
+    /// </summary>
+    [DebugAction(Category, "Live: settings colonies", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void SettingsColoniesRequest()
+    {
+        var request = Request();
+        var values = request.GetProperty("values").EnumerateObject().ToList();
+        SettingsColonies(Str(request, "mod"), Str(request, "settings"), values.Select(v => v.Name).ToArray(),
+            values.Select(v => v.Value.GetString()).ToArray());
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void SettingsColonies(string mod, string settings, string[] names, string[] values)
+    {
+        RequireSynchronized("Both peers must give the colony its settings");
+        var type = AccessTools.TypeByName(settings);
+        Require(type != null, $"No type {settings}; is its mod loaded?");
+        var fields = names.Select(n => AccessTools.DeclaredField(type, n)).ToArray();
+        string Read() => string.Join(", ", fields.Select(f => $"{f.Name}={f.GetValue(null)}"));
+
+        var own = Find.FactionManager.OfPlayer;
+        var other = new Faction { loadID = OtherColony, def = own.def };
+        var reads = new List<string> { "own: " + Read() };
+
+        // The full switch a pawn's tick makes.
+        FactionExtensions.PushFaction(null, other);
+        try
+        {
+            reads.Add("other, before its change: " + Read());
+            // What the command does when a player of the other colony sends it.
+            AccessTools.Method("Multiplayer.Compat.SyncedModSettings:ChangeSettings")
+                .Invoke(null, [mod, names, values, "test"]);
+            reads.Add("other: " + Read());
+            FactionExtensions.PushFaction(null, own);
+            reads.Add("own, nested: " + Read());
+            FactionExtensions.PopFaction();
+            reads.Add("other again: " + Read());
+        }
+        finally
+        {
+            FactionExtensions.PopFaction();
+        }
+
+        reads.Add("own again: " + Read());
+
+        // The switch made while a new colony is created, which changes only the player faction.
+        FactionContext.Push(other);
+        reads.Add("other, raw: " + Read());
+        FactionContext.Pop();
+        reads.Add("own, after raw: " + Read());
+
+        colonyReads = reads;
+
+        const int rounds = 100000;
+        MeasureSwitches(other, 1000);
+        var (different, allocated) = MeasureSwitches(other, rounds);
+        var (same, sameAllocated) = MeasureSwitches(own, rounds);
+        Emit("settings_colonies", new
+        {
+            reads, rounds, different_ns = different, different_bytes = allocated, same_ns = same,
+            same_bytes = sameAllocated,
+        });
+    }
+
+    // Nanoseconds and bytes for one forced switch to the colony and back.
+    private static (double Nanoseconds, double Bytes) MeasureSwitches(Faction to, int rounds)
+    {
+        var bytes = GC.GetAllocatedBytesForCurrentThread();
+        var watch = Stopwatch.StartNew();
+        for (var i = 0; i < rounds; i++)
+        {
+            FactionExtensions.PushFaction(null, to, force: true);
+            FactionExtensions.PopFaction();
+        }
+
+        watch.Stop();
+        bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
+        return (watch.Elapsed.TotalMilliseconds * 1e6 / rounds, (double)bytes / rounds);
+    }
+}

@@ -28,6 +28,7 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnVisitor));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SetHomeAt));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(PlaceMeal));
+        RegisterSyncedSettings();
         StateGroups["rooms"] = RoomsState;
         StateGroups["lords"] = LordsState;
         StateGroups["def_lists"] = DefListsState;

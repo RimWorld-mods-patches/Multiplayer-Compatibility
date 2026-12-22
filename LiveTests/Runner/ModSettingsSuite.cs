@@ -6,8 +6,8 @@ namespace LiveTests.Runner;
 /// <summary>
 /// Mod settings that change the simulation. The client starts with settings of its own and takes the host's through
 /// Multiplayer's config sync at the join, so after its restart each setting's effect is equal on both peers (part a of
-/// a case). A change mid-game reaches only the peer that makes it, so the effect then differs (part b): Multiplayer
-/// syncs settings only at the join, and the expected fix is a warning, or holding the change until a restart. Every
+/// a case). Multiplayer syncs settings only at the join, so a change mid-game (part b) reaches only the peer that makes
+/// it, unless compat makes the setting part of the game: the change then takes effect for the colony on both peers. Every
 /// part a runs first, right after the join, while the client still plays by the settings it took there. After each case
 /// the client's own settings files are made the host's again, so a client that restarts, as the warm join after a
 /// failed case or a part b does, joins without a mismatch.
@@ -124,8 +124,7 @@ internal sealed class ModSettingsSuite : CompatSuite
 
     protected override string Prefix => "SET";
 
-    // Compat patches these two since #36 and #39.
-    protected override string[] CompatFor => [TradingSpot, CookSpoilingFirst];
+    protected override string[] CompatFor => [DestroyItem, TradingSpot, CookSpoilingFirst];
 
     protected override ConfigSync JoinConfigs => ConfigSync.Accept;
 
@@ -173,9 +172,18 @@ internal sealed class ModSettingsSuite : CompatSuite
             new("SET04b", "Client takes the hands off marine armor in Full Armor mid-game; the armor's body part "
                 + "groups agree",
                 () => MidGameAsync(() => ArmorHandsAsync(true))),
-            new("SET05b", "Client turns on Destroy Item's instant destruction mid-game; the item's hit points after "
-                + "the job's first 60 ticks agree",
+            new("SET05b", "Client turns on Destroy Item's instant destruction mid-game; both peers destroy the item at "
+                + "the job's first step",
                 () => MidGameAsync(() => DestroyAsync("b", true))),
+            new("SET05c", "Client rejoins after the change to Destroy Item; both peers still destroy an item at once",
+                () => MidGameAsync(DestroyAfterRejoinAsync)),
+            new("SET05d", "Client uses Destroy Item's settings window: drawing it sends nothing, a slider's drag is one "
+                + "change, two changes in a row both count, and a change taken back at once is gone",
+                () => MidGameAsync(DestroyWindowAsync)),
+            new("SET05e", "Client leaves the game and has its own Destroy Item settings again",
+                () => MidGameAsync(DestroyOwnSettingsAsync)),
+            new("SET05f", "Two colonies each keep their own Destroy Item settings as the game switches between them",
+                () => MidGameAsync(DestroyColoniesAsync)),
             new("SET07b", "Client turns off Trading Spot's visitors setting mid-game; a visitor lord's chill spot "
                 + "agrees",
                 () => MidGameAsync(() => VisitorsAsync("b", true))),
@@ -412,8 +420,14 @@ internal sealed class ModSettingsSuite : CompatSuite
     }
 
     // SET05: a hauler destroys a designated item; each 60 ticks of the job it either damages the item, or with instant
-    // destruction destroys it. Compared after the job's first such tick.
-    private async Task<JsonNode> DestroyAsync(string part, bool midGame)
+    // destruction destroys it. Compared after the job's first such tick. "turnOn" has the client turn instant
+    // destruction on first, in the mod's settings window; "instant" is what both peers must then do.
+    private Task<JsonNode> DestroyAsync(string part, bool turnOn)
+    {
+        return DestroyAsync(part, turnOn, instant: turnOn);
+    }
+
+    private async Task<JsonNode> DestroyAsync(string part, bool turnOn, bool instant)
     {
         var item = $"set05{part} log";
         var destroyer = $"set05{part} destroyer";
@@ -421,7 +435,7 @@ internal sealed class ModSettingsSuite : CompatSuite
         // The other part's log, damaged and still designated, would draw this part's destroyer to it first.
         await host.RequestAsync("destroy", "destroyed", new JsonObject
         {
-            ["names"] = new JsonArray("set05a log", "set05b log"), ["if_present"] = true,
+            ["names"] = new JsonArray("set05a log", "set05b log", "set05c log"), ["if_present"] = true,
         }, ct);
         // Earlier destroyers stop hauling, this part's is the only one.
         await host.RequestAsync("work off", "work_off", new JsonObject { ["work"] = "Hauling" }, ct);
@@ -433,7 +447,13 @@ internal sealed class ModSettingsSuite : CompatSuite
         await Designate(host, "DestroyItem.Designator_DestroyItem", at: item);
         var before = await WaitInspect(i => Spawned(i, destroyer));
         var start = Health(before[0], item) ?? throw new CaseFailure($"{item} has no hit points");
-        var set = midGame ? await SetSetting(client, DestroyItem, "instantDestruction", true) : null;
+        JsonObject? set = null;
+        if (turnOn)
+        {
+            set = await UseSettingsAsync(client, DestroyItem, [("Instant destruction", true)]);
+            await WaitSettingAsync(DestroyItem, "instantDestruction", "True");
+        }
+
         JsonObject[] running, after;
         try
         {
@@ -455,9 +475,11 @@ internal sealed class ModSettingsSuite : CompatSuite
             throw new CaseFailure($"{e.Message}; {string.Join(", ", seen)}");
         }
 
-        if (!Spawned(after[0], item))
+        if (Spawned(after[0], item) == instant)
         {
-            throw new CaseFailure($"The host destroyed {item} at once: instant destruction is on there");
+            throw new CaseFailure(instant
+                ? $"Both peers only damaged {item}: instant destruction is off"
+                : $"Both peers destroyed {item} at once: instant destruction is on");
         }
 
         return new JsonObject
@@ -465,6 +487,178 @@ internal sealed class ModSettingsSuite : CompatSuite
             ["set"] = set?.DeepClone(), ["start_hit_points"] = start, ["hit_points"] = Health(after[0], item),
             ["running"] = Arr(running),
         };
+    }
+
+    // SET05c: SET05b's change is in the game the client loads as it joins again.
+    private async Task<JsonNode> DestroyAfterRejoinAsync()
+    {
+        // On its own too, whatever became of SET05b.
+        await UseSettingsAsync(client, DestroyItem, [("Instant destruction", true)]);
+        await WaitSettingAsync(DestroyItem, "instantDestruction", "True");
+        MatchClientConfigsToHost();
+        var join = await WarmJoinAsync();
+        await WaitSettingAsync(DestroyItem, "instantDestruction", "True");
+        return new JsonObject { ["join"] = join, ["destroy"] = await DestroyAsync("c", false, instant: true) };
+    }
+
+    // SET05d. The speed's slider moves in steps of a tenth of its power of ten, and the window rewrites the speed from it
+    // each time it draws: a speed between two steps, as a settings file can hold, must stay as it is until the player
+    // moves the slider.
+    private async Task<JsonNode> DestroyWindowAsync()
+    {
+        const string BetweenSteps = "0.35";
+        var evidence = new JsonObject();
+        await host.InvokeAsync("pause", ct);
+        await SetColonySettingsAsync(new JsonObject
+        {
+            ["instantDestruction"] = "False", ["destructionSpeed"] = BetweenSteps, ["maxDestroyers"] = "2",
+        });
+        await WaitSettingAsync(DestroyItem, "destructionSpeed", BetweenSteps);
+        var before = await SettingsCommandsAsync();
+        evidence["idle"] = await UseSettingsAsync(client, DestroyItem, [], idle: 20);
+        // A drag over several values, let go only as the window closes. Its command also comes after any the idle draws
+        // sent, so once it has landed there must have been one.
+        evidence["drag"] = await UseSettingsAsync(client, DestroyItem, [("Max simultaneous destroyers", 3),
+            ("Max simultaneous destroyers", 4), ("Max simultaneous destroyers", 5)], idle: 5, hold: true);
+        await WaitSettingAsync(DestroyItem, "maxDestroyers", "5");
+        await WaitSettingAsync(DestroyItem, "destructionSpeed", BetweenSteps, timeoutSeconds: 0);
+        var sent = await SettingsCommandsAsync() - before;
+        if (sent != 1)
+        {
+            throw new CaseFailure($"Idle draws and one drag sent {sent} commands, not 1", evidence);
+        }
+
+        // Two changes to a colony that already has values of its own, the second while the first may be on its way.
+        evidence["two"] = await UseSettingsAsync(client, DestroyItem,
+            [("Max simultaneous destroyers", 3), ("Destruction speed", 1)]);
+        await WaitSettingAsync(DestroyItem, "maxDestroyers", "3");
+        await WaitSettingAsync(DestroyItem, "destructionSpeed", "10");
+
+        // On and off again in the next draw. The number set after it shows when both commands have landed.
+        evidence["undo"] = await UseSettingsAsync(client, DestroyItem,
+            [("Instant destruction", true), ("Instant destruction", false), ("Max simultaneous destroyers", 6)]);
+        await WaitSettingAsync(DestroyItem, "maxDestroyers", "6");
+        await WaitSettingAsync(DestroyItem, "instantDestruction", "False", timeoutSeconds: 0);
+        return evidence;
+    }
+
+    // SET05e: the client plays by the colony's settings, not by its own file's, and its own come back in the menu.
+    private async Task<JsonNode> DestroyOwnSettingsAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        await UseSettingsAsync(client, DestroyItem, [("Instant destruction", true)]);
+        await WaitSettingAsync(DestroyItem, "instantDestruction", "True");
+        await client.EventAsync("disconnect", "disconnected", ct);
+        // The host's defaults, which the client's files hold since it took the host's settings.
+        string own = "";
+        await Until(async () =>
+        {
+            var instant = (string?)(await ReadSetting(client, DestroyItem, "instantDestruction"))["after"];
+            var speed = (string?)(await ReadSetting(client, DestroyItem, "destructionSpeed"))["after"];
+            var most = (string?)(await ReadSetting(client, DestroyItem, "maxDestroyers"))["after"];
+            own = $"{instant}, {speed}, {most}";
+            return own == "False, 1, 2";
+        }, 30, "The client's own Destroy Item settings (off, 1, 2) did not come back after it left");
+        await client.RequestAsync("join", "join_requested", new JsonObject(), ct);
+        var pair = await WaitPair(timeoutSeconds: 180);
+        await WaitSettingAsync(DestroyItem, "instantDestruction", "True");
+        return new JsonObject { ["own"] = own, ["joined_again"] = Arr(pair) };
+    }
+
+    // SET05f: the harness cannot start a game with two player colonies, so the switches Multiplayer makes between them
+    // are made in one command on both peers, with a second colony that has no map or pawns.
+    private async Task<JsonNode> DestroyColoniesAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        await SetColonySettingsAsync(new JsonObject
+        {
+            ["instantDestruction"] = "False", ["destructionSpeed"] = "0.5", ["maxDestroyers"] = "4",
+        });
+        await WaitSettingAsync(DestroyItem, "maxDestroyers", "4");
+        var switched = (JsonObject)(await host.RequestAsync("settings colonies", "settings_colonies", new JsonObject
+        {
+            ["mod"] = DestroyItem, ["settings"] = "DestroyItem.Settings",
+            ["values"] = new JsonObject
+            {
+                ["instantDestruction"] = "True", ["destructionSpeed"] = "2", ["maxDestroyers"] = "7",
+            },
+        }, ct)).DeepClone();
+        const string Own = "instantDestruction=False, destructionSpeed=0.5, maxDestroyers=4";
+        const string Default = "instantDestruction=False, destructionSpeed=1, maxDestroyers=2";
+        const string Other = "instantDestruction=True, destructionSpeed=2, maxDestroyers=7";
+        string[] expected =
+        [
+            "own: " + Own,
+            // A colony that has changed nothing has the host's settings, not those of the colony before it.
+            "other, before its change: " + Default,
+            "other: " + Other,
+            "own, nested: " + Own,
+            "other again: " + Other,
+            "own again: " + Own,
+            "other, raw: " + Other,
+            "own, after raw: " + Own,
+        ];
+        var pair = await WaitState(new JsonObject { ["settings_colonies"] = new JsonArray() },
+            s => s["settings_colonies"]?.AsArray().Select(r => (string?)r).SequenceEqual(expected) == true);
+        if (((double)switched["different_bytes"]! >= 1) || ((double)switched["same_bytes"]! >= 1))
+        {
+            throw new CaseFailure("A colony switch allocates memory", switched);
+        }
+
+        return new JsonObject { ["switched"] = switched, ["state"] = Arr(pair) };
+    }
+
+    // Uses the controls of a mod's settings window on one peer, one in each draw, then closes it.
+    private async Task<JsonObject> UseSettingsAsync(Peer peer, string mod, (string Control, JsonNode Value)[] steps,
+        int idle = 0, bool hold = false)
+    {
+        // The answer belongs to the event it came in; a case adds a copy to its evidence.
+        var used = (JsonObject)(await peer.RequestAsync("use settings", "settings_used", new JsonObject
+        {
+            ["mod"] = mod, ["idle"] = idle, ["hold"] = hold,
+            ["steps"] = new JsonArray(steps.Select(s => (JsonNode?)new JsonObject
+            {
+                ["control"] = s.Control, ["value"] = s.Value.DeepClone(),
+            }).ToArray()),
+        }, ct, timeoutSeconds: 30)).DeepClone();
+        return (string?)used["missing"] is { } missing
+            ? throw new CaseFailure($"The settings window of {mod} drew no control \"{missing}\"", used)
+            : used;
+    }
+
+    // Waits until a setting has this value on both peers: a change made in the window is a command, which lands later.
+    private async Task WaitSettingAsync(string mod, string field, string value, int timeoutSeconds = 20)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        while (true)
+        {
+            var onHost = (string?)(await ReadSetting(host, mod, field))["after"];
+            var onClient = (string?)(await ReadSetting(client, mod, field))["after"];
+            if ((onHost == value) && (onClient == value))
+            {
+                return;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                throw new CaseFailure($"{mod}'s {field} is not {value} on both peers: host {onHost}, client {onClient}");
+            }
+
+            await Task.Delay(200, ct);
+        }
+    }
+
+    // How many settings changes the host has run.
+    private async Task<int> SettingsCommandsAsync()
+    {
+        return (int)(await host.EventAsync("settings commands", "settings_commands", ct))["count"]!;
+    }
+
+    // Gives the colony these Destroy Item settings with compat's own command, for values no control can set.
+    private Task SetColonySettingsAsync(JsonObject values)
+    {
+        return client.RequestAsync("colony settings", "colony_settings",
+            new JsonObject { ["mod"] = DestroyItem, ["values"] = values }, ct);
     }
 
     private static int? Health(JsonObject inspected, string name)
