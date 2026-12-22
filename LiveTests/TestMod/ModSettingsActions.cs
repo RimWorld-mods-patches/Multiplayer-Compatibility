@@ -31,6 +31,7 @@ public static partial class Actions
         RegisterSyncedSettings();
         StateGroups["rooms"] = RoomsState;
         StateGroups["lords"] = LordsState;
+        StateGroups["built"] = BuiltState;
         StateGroups["def_lists"] = DefListsState;
         StateGroups["map_tiles"] = MapTilesState;
         StateGroups["home"] = HomeState;
@@ -221,6 +222,46 @@ public static partial class Actions
         }
 
         return lords;
+    }
+
+    // What stands of each building def on the maps: the finished building, its blueprint or its frame, with its cell,
+    // and whether it is to be deconstructed.
+    private static object BuiltState(JsonElement names)
+    {
+        var built = new Dictionary<string, object>();
+        foreach (var name in Names(names))
+        {
+            var defs = new[] { name, "Frame_" + name, "Blueprint_" + name };
+            built[name] = Find.Maps.OrderBy(m => m.uniqueID)
+                .SelectMany(m => m.listerThings.AllThings.Where(t => defs.Contains(t.def.defName))
+                    .OrderBy(t => t.thingIDNumber)
+                    .Select(t => $"{t.def.defName} {t.Position}"
+                        + (m.designationManager.DesignationOn(t, DesignationDefOf.Deconstruct) != null
+                            ? " to deconstruct" : "")))
+                .ToArray();
+        }
+
+        return built;
+    }
+
+    /// <summary>
+    /// Builds "def" on the cell of the named thing "at" from this peer's interface, as a player does with the architect
+    /// menu. For example {"def": "TradingSpot", "at": "log"}.
+    /// </summary>
+    [DebugAction(Category, "Live: build", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void Build()
+    {
+        RequireInterface("Build from the interface, like a player");
+        var request = Request();
+        var def = DefDatabase<ThingDef>.GetNamedSilentFail(Str(request, "def") ?? "");
+        Require(def is { category: ThingCategory.Building }, $"{Str(request, "def")} is no building");
+        var at = NamedThing(Str(request, "at"));
+        Require(at is { Spawned: true }, $"{Str(request, "at")} is not spawned");
+        var designator = new Designator_Build(def);
+        var accepted = designator.CanDesignateCell(at.Position);
+        Require(accepted.Accepted, $"{def.defName} cannot be built at {at.Position}: {accepted.Reason}");
+        designator.DesignateSingleCell(at.Position);
+        Emit("build", new { def = def.defName, cell = at.Position.ToString() });
     }
 
     /// <summary>

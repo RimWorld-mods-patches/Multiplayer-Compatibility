@@ -150,7 +150,7 @@ internal sealed class ModSettingsSuite : CompatSuite
                 () => AtJoinAsync(DestroyItem, () => DestroyAsync("a", false))),
             new("SET07a", "Trading Spot's visitors setting, off for the client at start, is the host's after config "
                 + "sync: the visitors' chill spot agrees",
-                () => AtJoinAsync(TradingSpot, () => VisitorsAsync("a", false))),
+                () => AtJoinAsync(TradingSpot, VisitorsAsync)),
             new("SET09a", "Cook Spoiling First's home-zone limit, off for the client at start, is the host's after "
                 + "config sync: the cook's pick agrees",
                 () => AtJoinAsync(CookSpoilingFirst, () => CookPickAsync("a", false))),
@@ -184,9 +184,12 @@ internal sealed class ModSettingsSuite : CompatSuite
                 () => MidGameAsync(DestroyOwnSettingsAsync)),
             new("SET05f", "Two colonies each keep their own Destroy Item settings as the game switches between them",
                 () => MidGameAsync(DestroyColoniesAsync)),
-            new("SET07b", "Client turns off Trading Spot's visitors setting mid-game; a visitor lord's chill spot "
-                + "agrees",
-                () => MidGameAsync(() => VisitorsAsync("b", true))),
+            new("SET07b", "Client turns off Trading Spot's visitors setting mid-game; both peers leave a visitor "
+                + "lord's chill spot alone",
+                () => MidGameAsync(VisitorsLeftAloneAsync)),
+            new("SET07d", "Client turns off Trading Spot's work to place mid-game; the host's deconstruction of a spot "
+                + "and its new spot are done at once on both peers",
+                () => MidGameAsync(SpotWithoutWorkAsync)),
             new("SET09b", "Client turns off Cook Spoiling First's home-zone limit mid-game; the cook's pick agrees",
                 () => MidGameAsync(() => CookPickAsync("b", true))),
             new("SET10b", "Client turns off Common Sense's separate meals mid-game; a meal put down on an insect-meat "
@@ -672,49 +675,125 @@ internal sealed class ModSettingsSuite : CompatSuite
         return int.TryParse(Value(XElement.Parse(saved), "health"), out var health) ? health : null;
     }
 
-    // SET07: a trading spot points visitor lords at itself every 60 ticks, while its setting is on.
-    private async Task<JsonNode> VisitorsAsync(string part, bool midGame)
+    // SET07: a trading spot points visitor lords at itself on every tick, while its setting is on.
+    private const string VisitorsLabel = "Visitors go to Trading Spot";
+    private const string WorkLabel = "Requires Work To Place";
+
+    // Pauses, and makes the case's own trading spot, the only one, and returns its name and cell.
+    private async Task<(string Spot, string Cell)> SpotAsync(string part)
     {
         var spot = $"set07{part} spot";
-        var visitor = $"set07{part} visitor";
         await host.InvokeAsync("pause", ct);
         // A new spot destroys any other, so the case's is the only one.
         await host.RequestAsync("remove buildings", "buildings_removed",
             new JsonObject { ["def"] = "TradingSpot" }, ct);
         await Spawn((spot, "TradingSpot"));
         var reads = new JsonObject { ["reads"] = await ReadAsync(host, [(spot, "Position")]) };
-        var cell = ReadValue(reads, spot, "Position");
-        var set = midGame ? await SetSetting(client, TradingSpot, "VisitorsGoToTradeSpot", false) : null;
+        return (spot, ReadValue(reads, spot, "Position")!);
+    }
+
+    private async Task<string> VisitorAsync(string part, string spot)
+    {
+        var visitor = $"set07{part} visitor";
         await host.RequestAsync("visitor", "spawned", new JsonObject
         {
             ["name"] = visitor, ["near"] = spot, ["distance"] = 15,
         }, ct);
+        return visitor;
+    }
+
+    private static string? ChillSpot(JsonObject state, string visitor)
+    {
+        return (string?)state["lords"]?[visitor]?["chill_spot"];
+    }
+
+    private async Task<JsonNode> VisitorsAsync()
+    {
+        var (spot, cell) = await SpotAsync("a");
+        var visitor = await VisitorAsync("a", spot);
         var state = new JsonObject { ["lords"] = new JsonArray(visitor) };
-        // The spot was made in one synchronized command, so its 60-tick rounds fall on the same ticks on both peers: by
-        // the tick the host's lord moves, the client's has moved too, unless its setting is off. Each peer's own report
-        // at that tick is compared, before a desync the divergence leads to can stop the client or hold the host.
-        var moved = await RunUntilStateAsync(state, r => (string?)r["lords"]?[visitor]?["chill_spot"] == cell, 60);
+        // The spot moves a lord on the first tick after it came, on both peers: by the tick the host's lord moves, the
+        // client's has moved too, unless its setting is off. Each peer's own report at that tick is compared, before a
+        // desync the divergence leads to can stop the client or hold the host.
+        var moved = await RunUntilStateAsync(state, r => ChillSpot(r, visitor) == cell, 60);
         var own = await OwnStatesAtHostTickAsync(state);
-        var spots = own.Select(r => (string?)r["lords"]?[visitor]?["chill_spot"]).ToArray();
-        var evidence = new JsonObject
-        {
-            ["spot"] = cell, ["set"] = set?.DeepClone(), ["moved"] = moved.DeepClone(), ["own"] = Arr(own),
-        };
+        var spots = own.Select(r => ChillSpot(r, visitor)).ToArray();
+        var evidence = new JsonObject { ["spot"] = cell, ["moved"] = moved.DeepClone(), ["own"] = Arr(own) };
         if (spots[0] != spots[1])
         {
             throw new CaseFailure($"Peers differ: lords.{visitor}.chill_spot: host {spots[0]}, client {spots[1]}, at "
                 + $"the host's tick {own[0]["tick"]} (the client's {own[1]["tick"]})", evidence);
         }
 
-        var pair = await NamingDivergenceAsync(state, async () =>
+        evidence["state"] = Arr(await RunOnAsync(state, (int)own[0]["tick"]!));
+        return evidence;
+    }
+
+    // 120 ticks after the tick, so a peer that moves a lord later has done it too.
+    private Task<JsonObject[]> RunOnAsync(JsonObject state, int tick)
+    {
+        return NamingDivergenceAsync(state, async () =>
         {
-            // Two of the spot's 60-tick rounds more, so a peer that moves the lord later has done it too.
-            var tick = (int)own[0]["tick"]!;
             await RunUntilStateAsync(state, r => (int)r["tick"]! >= (tick + 120), 60);
             return await WaitPeersAsync(state, []);
         });
-        evidence["state"] = Arr(pair);
+    }
+
+    // SET07b.
+    private async Task<JsonNode> VisitorsLeftAloneAsync()
+    {
+        var (spot, cell) = await SpotAsync("b");
+        var used = await UseSettingsAsync(client, TradingSpot, [(VisitorsLabel, false)]);
+        await WaitSettingAsync(TradingSpot, "VisitorsGoToTradeSpot", "False");
+        var visitor = await VisitorAsync("b", spot);
+        var state = new JsonObject { ["lords"] = new JsonArray(visitor) };
+        var start = await WaitPeersAsync(state, []);
+        var before = ChillSpot(start[0]["state"]!.AsObject(), visitor);
+        var tick = (int)(await host.RequestAsync("state", "state", (JsonObject)state.DeepClone(), ct))["tick"]!;
+        var pair = await RunOnAsync(state, tick);
+        var evidence = new JsonObject { ["spot"] = cell, ["set"] = used, ["chill_spot"] = before, ["state"] = Arr(pair) };
+        foreach (var peer in pair)
+        {
+            var after = ChillSpot(peer["state"]!.AsObject(), visitor);
+            if ((after == null) || (after != before) || (after == cell))
+            {
+                throw new CaseFailure($"The visitor's chill spot went from {before} to {after} with the setting off; "
+                    + $"the trading spot is at {cell}", evidence);
+            }
+        }
+
         return evidence;
+    }
+
+    // SET07d. The spot that stands already has had its work read while it took work, as the game does for a raid or a
+    // drop pod. RimWorld removes a building without work as soon as it is to be deconstructed, and builds one at once.
+    private async Task<JsonNode> SpotWithoutWorkAsync()
+    {
+        var (spot, cell) = await SpotAsync("d");
+        await UseSettingsAsync(client, TradingSpot, [(WorkLabel, true)]);
+        await WaitSettingAsync(TradingSpot, "RequiresWorkToPlace", "True");
+        var before = await WaitPeersAsync(null, [(spot, "IsClearableFreeBuilding")]);
+        if (ReadValue(before[0], spot, "IsClearableFreeBuilding") != "False")
+        {
+            throw new CaseFailure("The trading spot takes no work before the change", before[0]);
+        }
+
+        var used = await UseSettingsAsync(client, TradingSpot, [(WorkLabel, false)]);
+        await WaitSettingAsync(TradingSpot, "RequiresWorkToPlace", "False");
+        await Spawn(("set07d log", "WoodLog"));
+        await Designate(host, "RimWorld.Designator_Deconstruct", at: spot);
+        var state = new JsonObject { ["built"] = new JsonArray("TradingSpot") };
+        var evidence = new JsonObject { ["spot"] = cell, ["set"] = used, ["before"] = Arr(before) };
+        evidence["deconstructed"] = Arr(await WaitPeersAsync(state, [], r => Built(r).Length == 0));
+        await host.RequestAsync("build", "build", new JsonObject { ["def"] = "TradingSpot", ["at"] = "set07d log" }, ct);
+        evidence["built"] = Arr(await WaitPeersAsync(state, [],
+            r => Built(r) is [var only] && only.StartsWith("TradingSpot ", StringComparison.Ordinal)));
+        return evidence;
+    }
+
+    private static string[] Built(JsonObject report)
+    {
+        return report["state"]!["built"]!["TradingSpot"]!.AsArray().Select(b => (string)b!).ToArray();
     }
 
     /// <summary>
