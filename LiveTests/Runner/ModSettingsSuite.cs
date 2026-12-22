@@ -125,7 +125,7 @@ internal sealed class ModSettingsSuite : CompatSuite
     protected override string Prefix => "SET";
 
     protected override string[] CompatFor =>
-        [DestroyItem, TradingSpot, CookSpoilingFirst, Stonecutting, RealisticRooms];
+        [DestroyItem, TradingSpot, CookSpoilingFirst, Stonecutting, RealisticRooms, Landforms];
 
     protected override ConfigSync JoinConfigs => ConfigSync.Accept;
 
@@ -224,9 +224,18 @@ internal sealed class ModSettingsSuite : CompatSuite
             new("SET12a", "Geological Landforms with every landform disabled on the returning client takes the host's "
                 + "at the join: a new map's landform agrees",
                 () => MidGameAsync(LandformsAtJoinAsync)),
-            new("SET12b", "Client disables every Geological Landforms landform mid-game; the landforms of a new map "
-                + "and of SET12a's map agree",
-                () => MidGameAsync(LandformsMidGameAsync)),
+            new("SET12b", "Client disables landforms in Geological Landforms' window mid-game; it is told only the "
+                + "host can, and both games keep the host's landforms, on a new map too",
+                () => MidGameAsync(LandformsRefusedAsync)),
+            new("SET12c", "Host disables every landform in the window; on both peers earlier and new maps' tiles have "
+                + "none, and a mountain only a landform made passable cannot be reached",
+                () => MidGameAsync(LandformsDisabledAsync)),
+            new("SET12d", "Client, whose own files keep every landform, rejoins after the host disabled them; both "
+                + "worlds stay without them and no settings file changed",
+                () => MidGameAsync(LandformsAfterRejoinAsync)),
+            new("SET12e", "Reset of Geological Landforms' settings: the client is refused; the host's drops its unsent "
+                + "change, takes effect on both peers and leaves its own options alone",
+                () => MidGameAsync(LandformsResetAsync)),
         ];
     }
 
@@ -1359,15 +1368,254 @@ internal sealed class ModSettingsSuite : CompatSuite
         return new JsonObject { ["join"] = join, ["map"] = map };
     }
 
-    private async Task<JsonNode> LandformsMidGameAsync()
+    private const string FeaturesTab = "tab Map Features";
+    private const string BiomesTab = "tab Biome Config";
+    private const string ResetButton = "button Reset everything to default";
+    private const string OnlyHost = "Only the host can change the settings of Geological Landforms";
+
+    // SET12b: the client clicks the row of a landform SET12a's map has, and of the home biome.
+    private async Task<JsonNode> LandformsRefusedAsync()
     {
-        var set = await client.RequestAsync("landforms", "landforms", new JsonObject
+        await host.InvokeAsync("pause", ct);
+        var before = await LandformWorldAsync();
+        var maps = new JsonObject { ["map_tiles"] = new JsonArray("set12 a") };
+        var landform = ((string?)(await WaitState(maps))[0]["map_tiles"]!["set12 a"]!["landforms"])?.Split(", ")[0];
+        var rows = await client.EventAsync("landform rows", "landform_rows", ct);
+        if (string.IsNullOrEmpty(landform) || (string?)rows["landforms"]?[landform] is not { } row)
         {
-            ["disable"] = new JsonArray("all"),
+            throw new CaseFailure($"SET12a's map has no landform with a row in the window: {landform}");
+        }
+
+        // Map Preview is not in the suite: a thread of the test's reads tiles as it does while the window is used.
+        var reader = await client.EventAsync("landform reader", "landform_reader", ct);
+        var used = await UseSettingsAsync(client, Landforms, [(FeaturesTab, true), ("row " + row, true)], idle: 60,
+            state: new JsonObject { ["messages"] = true });
+        var read = await client.EventAsync("stop landform reader", "landform_reader_stopped", ct);
+        if (read["misread"] is not null || (int)read["reads"]! < (int)reader["tiles"]!)
+        {
+            throw new CaseFailure("Another thread did not read the game's landforms while the client used the window: "
+                + read.ToJsonString(), used);
+        }
+
+        var biome = await UseSettingsAsync(client, Landforms, [(BiomesTab, true), ("row " + rows["biome_row"], true)],
+            idle: 2);
+        var told = used["at_close"]?["messages"]?.AsArray().Any(m => ((string?)m)!.StartsWith(OnlyHost)) == true;
+        if (!told)
+        {
+            throw new CaseFailure("The client was not told that only the host can change the settings", used);
+        }
+
+        // The commands themselves, without the window. The server takes the first from the host only; the second is for
+        // settings each colony has. It lands after the first would have.
+        var commands = await SettingsCommandsAsync();
+        var values = new JsonObject { ["DisabledLandforms"] = "1:" + landform };
+        await client.RequestAsync("colony settings", "colony_settings", new JsonObject
+        {
+            ["mod"] = Landforms, ["values"] = values.DeepClone(), ["shared"] = true,
         }, ct);
+        await SetColonySettingsAsync(values, Landforms);
+        await Until(async () => await SettingsCommandsAsync() > commands, 20, "The colony's command did not run");
+        var ran = await SettingsCommandsAsync() - commands;
+        var after = await LandformWorldAsync();
+        var evidence = new JsonObject
+        {
+            ["used"] = used, ["other_thread"] = read.DeepClone(), ["biome"] = biome, ["before"] = before.DeepClone(),
+            ["after"] = after.DeepClone(), ["commands"] = ran,
+        };
+        if (ran != 1 || !JsonNode.DeepEquals(before, after))
+        {
+            throw new CaseFailure("The client changed the game's landforms", evidence);
+        }
+
         // The tile the new map gets may have no landform; SET12a's map, generated with one, is compared too.
-        var map = await NewMapLandformAsync("set12 b", "set12 a");
-        return new JsonObject { ["set"] = set.DeepClone(), ["map"] = map };
+        evidence["map"] = await NewMapLandformAsync("set12 b", "set12 a");
+        return evidence;
+    }
+
+    // SET12c: the host clicks every landform's row, and the home biome's.
+    private async Task<JsonNode> LandformsDisabledAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        var before = await LandformWorldAsync();
+        if (before["mountain"] is null)
+        {
+            throw new CaseFailure("No mountain that a landform makes passable can be reached, so path costs cannot "
+                + "show", before);
+        }
+
+        var used = await DisableLandformsAsync();
+        var after = await LandformWorldAsync(before["mountain"]);
+        var evidence = new JsonObject
+        {
+            ["used"] = used, ["before"] = before.DeepClone(), ["after"] = after.DeepClone(),
+        };
+        if ((bool)after["mountain_passable"]! || (bool)after["mountain_reachable"]!)
+        {
+            throw new CaseFailure("The mountain without a landform can still be crossed", evidence);
+        }
+
+        await host.RequestAsync("new map", "map_created", new JsonObject { ["name"] = "set12 c" }, ct,
+            timeoutSeconds: 300);
+        var state = new JsonObject { ["map_tiles"] = new JsonArray("set12 a", "set12 c") };
+        var maps = await WaitState(state, timeoutSeconds: 120);
+        evidence["maps"] = Arr(maps);
+        if (maps[0]["map_tiles"]!.AsObject().Any(m => !string.IsNullOrEmpty((string?)m.Value!["landforms"])))
+        {
+            throw new CaseFailure("A map's tile still has a landform", evidence);
+        }
+
+        return evidence;
+    }
+
+    // SET12d: the save has landforms disabled that the client's own files, the host's of the start, do not.
+    private async Task<JsonNode> LandformsAfterRejoinAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        // On its own too, whatever became of SET12c.
+        await DisableLandformsAsync();
+        await ChangeInactiveListAsync();
+        var before = await LandformWorldAsync();
+        MatchClientConfigsToHost();
+        var join = await WarmJoinAsync();
+        await host.InvokeAsync("pause", ct);
+        var after = await LandformWorldAsync();
+        var evidence = new JsonObject
+        {
+            ["join"] = join, ["before"] = before.DeepClone(), ["after"] = after.DeepClone(),
+        };
+        foreach (var part in new[] { "saved_lists", "biomes_without", "passable_mountains" })
+        {
+            if (!JsonNode.DeepEquals(before[part], after[part]))
+            {
+                throw new CaseFailure($"The rejoin changed {part}", evidence);
+            }
+        }
+
+        RequireLandformFilesUnchanged(evidence);
+        return evidence;
+    }
+
+    // SET12e: the mouse counts as held, so the host's click on a row is not sent before the reset is.
+    private async Task<JsonNode> LandformsResetAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        await DisableLandformsAsync();
+        await ChangeInactiveListAsync();
+        var before = await LandformWorldAsync();
+        var refused = await UseSettingsAsync(client, Landforms, [(ResetButton, true), ("dialog", true)], idle: 2);
+        var evidence = new JsonObject { ["refused"] = refused };
+        if (((string?)refused["used"]!.AsArray().Last()!["text"])?.StartsWith(OnlyHost) != true
+            || !JsonNode.DeepEquals(before, await LandformWorldAsync()))
+        {
+            throw new CaseFailure("The client was not refused the reset", evidence);
+        }
+
+        var commands = await SettingsCommandsAsync();
+        var biome = (await host.EventAsync("landform rows", "landform_rows", ct))["biome_row"];
+        evidence["reset"] = await UseSettingsAsync(host, Landforms,
+        [
+            (BiomesTab, true), ("row " + biome, true), ("tab General", true),
+            ("Show content source labels", false), (ResetButton, true), ("dialog", true),
+        ], idle: 5, hold: true);
+        await WaitState(new JsonObject { ["landform_world"] = true }, s => Count(s, "disabled") == 0);
+        var after = await LandformWorldAsync();
+        var ran = await SettingsCommandsAsync() - commands;
+        evidence["after"] = after.DeepClone();
+        evidence["commands"] = ran;
+        if (ran != 1 || after["biomes_without"]!.AsArray().Count != 0 || (int)after["passable_mountains"]! == 0
+            || (string?)after["saved_lists"]![InactiveList] != InactiveDefault)
+        {
+            throw new CaseFailure("The reset did not bring the defaults back in one change", evidence);
+        }
+
+        var labels = new JsonObject { ["landform_labels"] = true };
+        foreach (var peer in Peers)
+        {
+            var own = await peer.RequestAsync("state", "state", (JsonObject)labels.DeepClone(), ct);
+            if ((bool)own["landform_labels"]! != (peer == client))
+            {
+                throw new CaseFailure($"The {peer.Role}'s own option was not left alone", evidence);
+            }
+        }
+
+        RequireLandformFilesUnchanged(evidence);
+        return evidence;
+    }
+
+    // The landforms disabled with Odyssey, which the suite plays without, so no window shows them; the mod's defaults.
+    private const string InactiveList = "Odyssey_DisabledLandforms";
+    private const string InactiveDefault = "Archipelago,Cliff,CliffAndCoast,CliffCorner,Coast,CoastalIsland,Cove,"
+        + "DryLake,Fjord,Lake,LakeWithIsland,Oasis,Peninsula,Valley";
+
+    // Gives the game an inactive list unlike the default every player's own settings have.
+    private async Task ChangeInactiveListAsync()
+    {
+        await host.RequestAsync("colony settings", "colony_settings", new JsonObject
+        {
+            ["mod"] = Landforms, ["values"] = new JsonObject { [InactiveList] = "1:Lake" }, ["shared"] = true,
+        }, ct);
+        await WaitState(new JsonObject { ["landform_world"] = true },
+            s => (string?)s["landform_world"]!["saved_lists"]![InactiveList] == "Lake");
+    }
+
+    // Clicks, on the host, the row of every landform that is not disabled, and of the home biome if it has landforms.
+    private async Task<JsonNode> DisableLandformsAsync()
+    {
+        var rows = await host.EventAsync("landform rows", "landform_rows", ct);
+        var world = await LandformWorldAsync();
+        var steps = new List<(string, JsonNode)>();
+        if (rows["landforms"]!.AsObject().Count > 0)
+        {
+            steps.Add((FeaturesTab, true));
+            steps.AddRange(rows["landforms"]!.AsObject().Select(r => ("row " + r.Value, (JsonNode)true)));
+        }
+
+        var biome = (string)rows["biome"]!;
+        if (!world["biomes_without"]!.AsArray().Any(b => (string?)b == biome))
+        {
+            steps.AddRange([(BiomesTab, true), ("row " + rows["biome_row"], true)]);
+        }
+
+        if (steps.Count == 0)
+        {
+            return new JsonObject();
+        }
+
+        var used = await UseSettingsAsync(host, Landforms, steps.ToArray());
+        var disabled = Count(new JsonObject { ["landform_world"] = world.DeepClone() }, "disabled")
+            + rows["landforms"]!.AsObject().Count;
+        await WaitState(new JsonObject { ["landform_world"] = true },
+            s => Count(s, "disabled") == disabled && Count(s, "biomes_without") == 1);
+        return used;
+    }
+
+    private static int Count(JsonObject state, string list)
+    {
+        return state["landform_world"]![list]!.AsArray().Count;
+    }
+
+    // What the settings make of the world, the same on both peers.
+    private async Task<JsonObject> LandformWorldAsync(JsonNode? tile = null)
+    {
+        JsonNode request = tile == null ? true : new JsonObject { ["tile"] = tile.DeepClone() };
+        var pair = await WaitState(new JsonObject { ["landform_world"] = request });
+        return pair[0]["landform_world"]!.DeepClone().AsObject();
+    }
+
+    // Neither game may write the settings file of either player: they are those of the start still.
+    private void RequireLandformFilesUnchanged(JsonObject evidence)
+    {
+        var start = HostConfigs().Where(c => c.Key.Contains("GeologicalLandforms")).ToDictionary();
+        foreach (var peer in Peers)
+        {
+            var files = Directory.GetFiles(Path.Combine(peer.Profile, "Config"), "Mod_*GeologicalLandforms*.xml")
+                .ToDictionary(f => Path.GetFileName(f), File.ReadAllBytes);
+            if (files.Count != start.Count || files.Any(f => !start.TryGetValue(f.Key, out var own)
+                    || !own.SequenceEqual(f.Value)))
+            {
+                throw new CaseFailure($"The {peer.Role}'s Geological Landforms settings file changed", evidence);
+            }
+        }
     }
 
     // A new map next to the home tile, made on both peers, and the landforms and terrain of its tile and of the earlier

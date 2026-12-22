@@ -45,8 +45,16 @@ public static partial class Actions
                 postfix: new HarmonyMethod(typeof(Actions), nameof(HoldMouse)));
             GuiHarmony.Patch(AccessTools.Method(synced, "ChangeSettings"),
                 postfix: new HarmonyMethod(typeof(Actions), nameof(CountSettingsCommand)));
+            GuiHarmony.Patch(AccessTools.Method(synced, "ChangeSharedSettings"),
+                postfix: new HarmonyMethod(typeof(Actions), nameof(CountSettingsCommand)));
         }
+
+        StateGroups["messages"] = _ => LiveMessages().Select(m => m.text).ToArray();
     }
+
+    // The messages the game shows at the top left now.
+    private static readonly AccessTools.FieldRef<List<Message>> LiveMessages =
+        AccessTools.StaticFieldRefAccess<List<Message>>(AccessTools.Field(typeof(Messages), "liveMessages"));
 
     private static bool mouseHeld;
     private static int settingsCommands;
@@ -78,7 +86,7 @@ public static partial class Actions
 
     /// <summary>
     /// Changes the settings compat keeps for "mod" for this player's colony, "values" by setting name, with the command
-    /// its settings window sends.
+    /// its settings window sends; with "shared", those it keeps for the whole game.
     /// </summary>
     [DebugAction(Category, "Live: colony settings", allowedGameStates = AllowedGameStates.Playing)]
     public static void ColonySettings()
@@ -86,7 +94,8 @@ public static partial class Actions
         RequireInterface("Send the change from the interface, like the settings window");
         var request = Request();
         var values = request.GetProperty("values").EnumerateObject().ToList();
-        AccessTools.Method("Multiplayer.Compat.SyncedModSettings:ChangeSettings").Invoke(null,
+        var command = Flag(request, "shared") ? "ChangeSharedSettings" : "ChangeSettings";
+        AccessTools.Method("Multiplayer.Compat.SyncedModSettings:" + command).Invoke(null,
         [
             Str(request, "mod"), values.Select(v => v.Name).ToArray(),
             values.Select(v => v.Value.GetString()).ToArray(), "test",
@@ -98,10 +107,12 @@ public static partial class Actions
     /// Opens the settings window of "mod" (a package ID) on this peer, uses its controls and closes it. "steps" lists
     /// what to do, one step in each draw: "control" is the start of a control's label, or "slider 3" for the third
     /// slider the window draws, for one without a label, and "value" what it gives the window, a bool for a checkbox,
-    /// a number for a slider and true for a radio button. "idle" is how many more times the window then draws untouched,
-    /// and with "hold" the mouse button counts as held until the window closes, as in a slider's drag. "state" is a
-    /// state request, answered as "at_close" right after the window closed, before any command it sent can run. For
-    /// example {"mod": "author.mymod", "steps": [{"control": "Fast mode", "value": true}], "idle": 5}.
+    /// a number for a slider and true for a radio button. With the value true, "tab General" opens the tab with that
+    /// label, "row Lake" clicks a table's row by its whole label, "button Reset" clicks the button whose label starts
+    /// so, and "dialog" answers a message box with its first button. "idle" is how many more times the window then
+    /// draws untouched, and with "hold" the mouse button counts as held until the window closes, as in a slider's drag.
+    /// "state" is a state request, answered as "at_close" right after the window closed, before any command it sent can
+    /// run. For example {"mod": "author.mymod", "steps": [{"control": "Fast mode", "value": true}], "idle": 5}.
     /// </summary>
     [DebugAction(Category, "Live: use settings", allowedGameStates = AllowedGameStates.Playing)]
     public static void UseSettings()
@@ -149,6 +160,15 @@ public static partial class Actions
             postfix: new HarmonyMethod(typeof(Actions), nameof(UseNumberedSlider)));
         GuiHarmony.Patch(AccessTools.Method(typeof(Listing_Standard), nameof(Listing_Standard.SliderLabeled)),
             postfix: new HarmonyMethod(typeof(Actions), nameof(UseSlider)));
+        GuiHarmony.Patch(AccessTools.Method(typeof(TabRecord), nameof(TabRecord.Draw)),
+            prefix: new HarmonyMethod(typeof(Actions), nameof(UseTab)));
+        GuiHarmony.Patch(AccessTools.Method(typeof(Widgets), nameof(Widgets.Label), [typeof(Rect), typeof(string)]),
+            postfix: new HarmonyMethod(typeof(Actions), nameof(RememberLabel)));
+        GuiHarmony.Patch(AccessTools.Method(typeof(Widgets), nameof(Widgets.ButtonInvisible)),
+            postfix: new HarmonyMethod(typeof(Actions), nameof(UseRow)));
+        GuiHarmony.Patch(AccessTools.Method(typeof(Widgets), nameof(Widgets.ButtonText),
+            [typeof(Rect), typeof(string), typeof(bool), typeof(bool), typeof(bool), typeof(TextAnchor?)]),
+            postfix: new HarmonyMethod(typeof(Actions), nameof(UseButton)));
         controlsHooked = true;
     }
 
@@ -157,6 +177,57 @@ public static partial class Actions
         controlWindowDrawing = ReferenceEquals(__instance, controlWindow);
         controlUsedThisDraw = false;
         slidersDrawn = 0;
+        lastLabel = null;
+        AnswerDialog();
+    }
+
+    // The label drawn last: a table's row draws its label, then an invisible button over it.
+    private static string lastLabel;
+
+    private static void RememberLabel(string label)
+    {
+        if (controlWindowDrawing)
+        {
+            lastLabel = label;
+        }
+    }
+
+    private static void UseTab(TabRecord __instance)
+    {
+        if (TakeStep("tab " + __instance.label, out _, whole: true))
+        {
+            ControlsUsed.Add(new { control = "tab " + __instance.label });
+            __instance.clickedAction();
+        }
+    }
+
+    private static void UseRow(ref bool __result)
+    {
+        if (lastLabel != null && TakeStep("row " + lastLabel, out _, whole: true))
+        {
+            ControlsUsed.Add(new { control = "row " + lastLabel });
+            __result = true;
+        }
+    }
+
+    private static void UseButton(string label, ref bool __result)
+    {
+        if (TakeStep("button " + label, out _))
+        {
+            ControlsUsed.Add(new { control = "button " + label });
+            __result = true;
+        }
+    }
+
+    private static void AnswerDialog()
+    {
+        var dialog = Find.WindowStack.WindowOfType<Dialog_MessageBox>();
+        if (dialog != null && TakeStep("dialog", out _, whole: true))
+        {
+            ControlsUsed.Add(new { control = "dialog", text = dialog.text.ToString() });
+            dialog.Close(doCloseSound: false);
+            dialog.buttonAAction?.Invoke();
+        }
     }
 
     private static void UseNumberedSlider(ref float __result)
@@ -196,11 +267,12 @@ public static partial class Actions
     }
 
     // One step in each draw, so that the mod and compat see every change on its own.
-    private static bool TakeStep(string label, out JsonElement value)
+    private static bool TakeStep(string label, out JsonElement value, bool whole = false)
     {
         value = default;
         if (!controlWindowDrawing || controlUsedThisDraw || ControlSteps.Count == 0 || label == null
-            || !label.StartsWith(ControlSteps.Peek().Control, StringComparison.Ordinal))
+            || !label.StartsWith(ControlSteps.Peek().Control, StringComparison.Ordinal)
+            || (whole && label != ControlSteps.Peek().Control))
         {
             return false;
         }

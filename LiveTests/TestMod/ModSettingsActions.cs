@@ -6,11 +6,13 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Threading;
 using HarmonyLib;
 using LudeonTK;
 using Multiplayer.Client;
 using Multiplayer.Client.Factions;
 using RimWorld;
+using RimWorld.Planet;
 using Verse;
 using Verse.AI.Group;
 
@@ -42,6 +44,8 @@ public static partial class Actions
         StateGroups["def_lists"] = DefListsState;
         StateGroups["map_tiles"] = MapTilesState;
         StateGroups["home"] = HomeState;
+        StateGroups["landform_world"] = LandformWorldState;
+        StateGroups["landform_labels"] = LandformLabelsState;
     }
 
     // Whether each named thing's cell is in the home area.
@@ -577,60 +581,175 @@ public static partial class Actions
     }
 
     /// <summary>
-    /// On this peer only, as a player does in Geological Landforms' landforms tab: disables the landforms "disable"
-    /// (their IDs, or "all" for every landform a world tile can have), or enables every landform with "disable": [],
-    /// then applies the change as the tab does and writes the settings. For example {"disable": ["all"]}.
+    /// The rows of Geological Landforms' settings window a case clicks, by their whole labels: in "landforms" each
+    /// landform of its map features tab that is not disabled, by ID, and in "biome" the first map's biome of its biome
+    /// tab.
     /// </summary>
-    [DebugAction(Category, "Live: landforms", allowedGameStates = AllowedGameStates.Playing)]
-    public static void Landforms()
-    {
-        RequireInterface("Change settings from the interface, like a player");
-        var request = Request();
-        Require(request.TryGetProperty("disable", out var list), "Say which landforms to \"disable\"");
-        var settingsType = AccessTools.TypeByName(LandformsSettingsType);
-        Require(settingsType != null, "Geological Landforms is not loaded");
-        var modType = AccessTools.TypeByName("GeologicalLandforms.GeologicalLandformsMod");
-        var settings = AccessTools.Field(modType, "Settings").GetValue(null);
-        Require(settings != null, "Geological Landforms has no settings yet");
-        var disabled = (IList<string>)AccessTools.Property(settingsType, "CurrentlyDisabledLandforms")
-            .GetValue(settings);
-        var ids = list.EnumerateArray().Select(e => e.GetString()).ToList();
-        if (ids.Contains("all"))
-        {
-            ids = AllLandformIds();
-        }
-
-        disabled.Clear();
-        foreach (var id in ids)
-        {
-            disabled.Add(id);
-        }
-
-        // What the landforms tab does when a row changes.
-        AccessTools.Method(settingsType, "ApplyExclusions").Invoke(settings, [true, true]);
-        var customization = AccessTools.TypeByName("GeologicalLandforms.TileMutatorsCustomization");
-        AccessTools.Method(customization, "RefreshCustomization").Invoke(null, []);
-        AccessTools.Method(AccessTools.TypeByName("MapPreview.MapPreviewAPI"), "NotifyWorldChanged").Invoke(null, []);
-        ((ModSettings)settings).Write();
-        Emit("landforms", new { disabled = disabled.ToArray() });
-    }
-
-    // Every landform a world tile can be given: those with a world tile requirement, as the landforms tab lists them.
-    private static List<string> AllLandformIds()
+    [DebugAction(Category, "Live: landform rows", allowedGameStates = AllowedGameStates.Playing)]
+    public static void LandformRows()
     {
         var manager = AccessTools.TypeByName("GeologicalLandforms.GraphEditor.LandformManager");
+        Require(manager != null, "Geological Landforms is not loaded");
         var landforms = (IDictionary)AccessTools.Property(manager, "LandformsById").GetValue(null);
-        var ids = new List<string>();
+        var labels = AccessTools.TypeByName("GeologicalLandforms.UserInterfaceUtils");
+        var labelOf = AccessTools.Method(labels, "LabelForLandform");
+        var disabled = LandformList("CurrentlyDisabledLandforms");
+        var rows = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (DictionaryEntry entry in landforms)
         {
-            if (Traverse.Create(entry.Value).Property("WorldTileReq").GetValue() != null)
+            var id = (string)entry.Key;
+            var landform = Traverse.Create(entry.Value);
+            // The tab leaves out the experimental ones while they are off, and the mod's own building blocks.
+            if (landform.Property("WorldTileReq").GetValue() != null && !disabled.Contains(id)
+                && !landform.Property("Manifest").Property("IsExperimental").GetValue<bool>()
+                && (!landform.Property("IsInternal").GetValue<bool>() || id == "BiomeTransitions"))
             {
-                ids.Add((string)entry.Key);
+                rows[id] = (string)labelOf.Invoke(null, [entry.Value]);
             }
         }
 
-        ids.Sort(StringComparer.Ordinal);
-        return ids;
+        var biome = Find.Maps.First().TileInfo.PrimaryBiome;
+        Emit("landform_rows", new
+        {
+            landforms = rows, biome = biome.defName,
+            biome_row = (string)AccessTools.Method(labels, "LabelForBiome").Invoke(null, [biome, false]),
+        });
+    }
+
+    private static Thread landformReader;
+    private static volatile bool landformReading;
+    private static int landformReads;
+    private static string landformMisread;
+
+    /// <summary>
+    /// Until "stop landform reader", computes the landforms of up to 200 tiles that have some, the maps' first, on
+    /// another thread over and over, as Map Preview does, and compares them with what they were at the start.
+    /// </summary>
+    [DebugAction(Category, "Live: landform reader", allowedGameStates = AllowedGameStates.Playing)]
+    public static void LandformReader()
+    {
+        Require(landformReader == null, "The landform reader is still running");
+        var read = AccessTools.Method("GeologicalLandforms.WorldTileInfo:Get", [typeof(int), typeof(bool)]);
+        string Read(int tile) => string.Join(", ", ((IEnumerable)Traverse
+                .Create(read.Invoke(null, [tile, false])).Property("Landforms").GetValue() ?? Array.Empty<object>())
+            .Cast<object>().Select(l => (string)Traverse.Create(l).Property("Id").GetValue()));
+
+        // A tile that fails to compute has none, so an error shows too.
+        var tiles = Find.Maps.Select(m => m.Tile).Where(t => t.Valid && t.Layer.IsRootSurface).Select(t => t.tileId)
+            .Concat(Enumerable.Range(0, Find.WorldGrid.TilesCount)).Distinct()
+            .Select(t => (Tile: t, Landforms: Read(t))).Where(t => t.Landforms != "").Take(200).ToList();
+        landformReads = 0;
+        landformMisread = null;
+        landformReading = true;
+        landformReader = new Thread(() =>
+        {
+            try
+            {
+                while (landformReading && landformMisread == null)
+                {
+                    foreach (var (tile, expected) in tiles)
+                    {
+                        var now = Read(tile);
+                        if (now != expected)
+                        {
+                            landformMisread = $"tile {tile}: {now}, not {expected}";
+                            break;
+                        }
+
+                        landformReads++;
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                landformMisread = exception.ToString();
+            }
+        }) { IsBackground = true };
+        landformReader.Start();
+        Emit("landform_reader", new { tiles = tiles.Count });
+    }
+
+    /// <summary>Ends "landform reader" and reports how many tiles it read and the first that differed.</summary>
+    [DebugAction(Category, "Live: stop landform reader", allowedGameStates = AllowedGameStates.Playing)]
+    public static void StopLandformReader()
+    {
+        Require(landformReader != null, "The landform reader is not running");
+        landformReading = false;
+        Require(landformReader.Join(5000), "The landform reader does not stop");
+        landformReader = null;
+        Emit("landform_reader_stopped", new { reads = landformReads, misread = landformMisread });
+    }
+
+    // Geological Landforms' settings object, which the game reads.
+    private static object LandformSettings()
+    {
+        var modType = AccessTools.TypeByName("GeologicalLandforms.GeologicalLandformsMod");
+        Require(modType != null, "Geological Landforms is not loaded");
+        return AccessTools.Field(modType, "Settings").GetValue(null);
+    }
+
+    private static List<string> LandformList(string property)
+    {
+        var list = (List<string>)AccessTools.Property(AccessTools.TypeByName(LandformsSettingsType), property)
+            .GetValue(LandformSettings());
+        return list.OrderBy(n => n, StringComparer.Ordinal).ToList();
+    }
+
+    // What Geological Landforms' settings do to the world: the landforms disabled, the biomes without them, and how
+    // hard its tiles are to cross. A landform makes an impassable mountain passable. "mountain" is the first such tile
+    // that can be reached from the first map, or the "tile" asked for, and whether it still can.
+    private static object LandformWorldState(JsonElement request)
+    {
+        var surface = Find.WorldGrid.Surface;
+        var costs = Find.WorldPathGrid.layerMovementDifficulty[surface];
+        var home = Find.Maps.First().Tile;
+        var hash = 0;
+        var passable = 0;
+        PlanetTile? mountain = null;
+        if (request.ValueKind == JsonValueKind.Object && request.TryGetProperty("tile", out var asked))
+        {
+            mountain = new PlanetTile(asked.GetInt32(), surface);
+        }
+
+        for (var i = 0; i < costs.Length; i++)
+        {
+            hash = Gen.HashCombineInt(hash, BitConverter.SingleToInt32Bits(costs[i]));
+            var tile = new PlanetTile(i, surface);
+            if (Find.WorldGrid[tile].hilliness == Hilliness.Impassable && Find.WorldPathGrid.Passable(tile))
+            {
+                passable++;
+                mountain ??= Find.WorldReachability.CanReach(home, tile) ? tile : null;
+            }
+        }
+
+        var settings = LandformSettings();
+        var properties = AccessTools.Method("GeologicalLandforms.ExtensionUtils:Properties", [typeof(BiomeDef)]);
+        return new Dictionary<string, object>
+        {
+            ["disabled"] = LandformList("CurrentlyDisabledLandforms"),
+            ["disabled_features"] = LandformList("CurrentlyDisabledTileMutators"),
+            ["biomes_without"] = DefDatabase<BiomeDef>.AllDefsListForReading
+                .Where(b => !Traverse.Create(properties.Invoke(null, [b])).Field("allowLandformsByUser")
+                    .GetValue<bool>())
+                .Select(b => b.defName).ToArray(),
+            // Both sets of lists: the game uses one with Odyssey and the other without.
+            ["saved_lists"] = AccessTools.GetDeclaredFields(settings.GetType())
+                .Where(f => !f.IsStatic && f.FieldType.GenericTypeArguments.Contains(typeof(List<string>)))
+                .ToDictionary(f => f.Name, f => string.Join(",", Traverse.Create(f.GetValue(settings)).Field("Value")
+                    .GetValue<List<string>>().OrderBy(n => n, StringComparer.Ordinal))),
+            ["costs_hash"] = hash,
+            ["passable_mountains"] = passable,
+            ["mountain"] = mountain == null ? null : (int)mountain.Value,
+            ["mountain_passable"] = mountain != null && Find.WorldPathGrid.Passable(mountain.Value),
+            ["mountain_reachable"] = mountain != null && Find.WorldReachability.CanReach(home, mountain.Value),
+        };
+    }
+
+    // This player's own option in Geological Landforms' window, which is not part of the game.
+    private static object LandformLabelsState(JsonElement _)
+    {
+        return Traverse.Create(LandformSettings()).Field("ShowTileMutatorContentSourceLabel").Field("Value")
+            .GetValue<bool>();
     }
 
     // Def fields that hold a list of defs, which the "defs" group shows only as the list's type: each as the defs'
