@@ -5,8 +5,6 @@ namespace LiveTests.Runner;
 /// <summary>
 /// Smart Medicine - Continued: stock-up counts, copy and paste, clear and stop, a wound's care priority, the drop side
 /// effect and the temporary tend spot's cancel button, each from the client; and a guard on the doctor's own tending.
-/// Compat's patch is declared for the original mod's package ID, Uuugggg.SmartMedicine, so it does not load for the
-/// continuation, and each button changes only the peer that clicks it.
 /// </summary>
 internal sealed class SmartMedicineSuite : CompatSuite
 {
@@ -16,6 +14,13 @@ internal sealed class SmartMedicineSuite : CompatSuite
     private const string StockUp = "SmartMedicine.StockUpUtility";
 
     private const string CareMenu = "SmartMedicine.HediffRowPriorityCare";
+
+    private const string SmartMedicineMod = "SmartMedicine.Mod";
+
+    private const string StockUpEnough = "settings.stockUpEnough";
+
+    // The mod's default for "Stock Up only if there's enough available": 150%.
+    private const string DefaultStockUpEnough = "1.5";
 
     private const string Herbal = "MedicineHerbal";
 
@@ -58,8 +63,7 @@ internal sealed class SmartMedicineSuite : CompatSuite
 
     protected override string Prefix => "SM";
 
-    // Compat's Smart Medicine patch is for Uuugggg.SmartMedicine, so it logs no initialization for the continuation.
-    protected override string[] CompatFor => [];
+    protected override string[] CompatFor => ["Memegoddess.SmartMedicine"];
 
     protected override bool ResyncAfterFailure => true;
 
@@ -81,12 +85,23 @@ internal sealed class SmartMedicineSuite : CompatSuite
     private async Task<JsonNode> StockCountAsync()
     {
         await ColonistAsync(Doctor);
-        await UiCallAsync(client, StockUp, "SetStockCount", Doctor, Herbal, "3");
-        var set = await WaitPeersAsync(StockUpState, [(Doctor, Carried)]);
-        var start = (int)set[0]["state"]!["tick"]!;
-        var running = await RunUntil(i => (int)i["tick"]! >= (start + HourTicks));
-        var stocked = await WaitPeersAsync(StockUpState, [(Doctor, Carried)], r => ReadValue(r, Doctor, Carried) == "3");
-        return new JsonObject { ["set"] = Arr(set), ["running"] = Arr(running), ["stocked"] = Arr(stocked) };
+        // By default a pawn stocks up only while stockpiles hold 150% of what every colonist stocks up on, and the
+        // supply lies on open ground, which the mod does not count. Each player sets 0% for this case, so the doctor
+        // stocks up, and then the mod's default again: the run's fresh profiles start from it.
+        await SetStaticAsync(SmartMedicineMod, StockUpEnough, "0");
+        try
+        {
+            await UiCallAsync(client, StockUp, "SetStockCount", Doctor, Herbal, "3");
+            var set = await WaitPeersAsync(StockUpState, [(Doctor, Carried)]);
+            var start = (int)set[0]["state"]!["tick"]!;
+            var running = await RunUntil(i => (int)i["tick"]! >= (start + HourTicks));
+            var stocked = await WaitPeersAsync(StockUpState, [(Doctor, Carried)], r => ReadValue(r, Doctor, Carried) == "3");
+            return new JsonObject { ["set"] = Arr(set), ["running"] = Arr(running), ["stocked"] = Arr(stocked) };
+        }
+        finally
+        {
+            await SetStaticAsync(SmartMedicineMod, StockUpEnough, DefaultStockUpEnough);
+        }
     }
 
     // The gear tab's copy button keeps the pawn on the clicking peer; paste copies its settings to the selected pawn.

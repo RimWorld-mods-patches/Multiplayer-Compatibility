@@ -6,14 +6,16 @@ using Verse;
 
 namespace Multiplayer.Compat
 {
-    /// <summary>Smart Medicine by Uuugggg, Compact Hediffs by PeteTimesSix</summary>
+    /// <summary>Smart Medicine by Uuugggg, its continuation by Memegoddess, Compact Hediffs by PeteTimesSix</summary>
     /// SmartMedicine:
     /// <see href="https://github.com/alextd/Rimworld-SmartMedicine"/>
     /// <see href="https://steamcommunity.com/sharedfiles/filedetails/?id=1309994319"/>
+    /// <see href="https://steamcommunity.com/sharedfiles/filedetails/?id=3526251680"/>
     /// CompactHediffs:
     /// <see href="https://github.com/PeteTimesSix/CompactHediffs"/>
     /// <see href="https://steamcommunity.com/sharedfiles/filedetails/?id=2031734067"/>
     [MpCompatFor("Uuugggg.SmartMedicine")]
+    [MpCompatFor("Memegoddess.SmartMedicine")]
     public class SmartMedicine
     {
         private delegate void StockUpPasteSettingsDelegate(Pawn pawn);
@@ -24,6 +26,11 @@ namespace Multiplayer.Compat
         private static StockUpSettingsDelegate stockUpSettingsMethod;
         private static StockUpPasteSettingsDelegate stockUpPasteMethod;
         private static AccessTools.FieldRef<object, Pawn> copiedPawnField;
+
+        // The continuation's wound care menu
+        private const string CareMenuMethod = "CreateCareMenuOptionsWithList";
+        private static Func<HashSet<Hediff>> getIgnoredHediffs;
+        private static AccessTools.FieldRef<object, HashSet<Hediff>> bedRestSetField;
 
         // CompatcHediffs compat
         private static FastInvokeHandler getSmartMedicinePriorityCareDictionary;
@@ -61,7 +68,10 @@ namespace Multiplayer.Compat
             {
                 var type = AccessTools.TypeByName("SmartMedicine.HediffRowPriorityCare");
 
-                MpCompat.RegisterLambdaDelegate(type, "LabelButton", 0, 1);
+                if (AccessTools.Method(type, CareMenuMethod) != null)
+                    PatchCareMenu(type);
+                else
+                    MpCompat.RegisterLambdaDelegate(type, "LabelButton", 0, 1);
 
                 // CompatcHediffs compat
                 type = AccessTools.TypeByName("PeteTimesSix.CompactHediffs.Rimworld.UI_compat.UI_SmartMedicine");
@@ -82,6 +92,13 @@ namespace Multiplayer.Compat
                 }
             }
 
+            // The temporary tend spot's cancel gizmo destroys the spot
+            {
+                var type = AccessTools.TypeByName("SmartMedicine.Building_TempTendSpot");
+                if (type != null)
+                    MpCompat.RegisterLambdaMethod(type, "GetGizmos", 0);
+            }
+
             // Patched sync methods
             {
                 // When ordering a pawn to drop something, it'll try to stop them from stocking up on it.
@@ -91,6 +108,25 @@ namespace Multiplayer.Compat
                 PatchingUtilities.PatchCancelInInterface("SmartMedicine.InterfaceDrop_Patch:Postfix");
             }
         }
+
+        // The continuation's menu: bed rest (0), default care (2) and one option per care level (3), each a closure
+        // over the hediffs of the clicked row. Lambdas 1 and 4 are helpers those options call.
+        private static void PatchCareMenu(Type type)
+        {
+            MpCompat.RegisterLambdaDelegate(type, CareMenuMethod, new[] { "affectedHediffs", "primaryHediff" }, 0);
+            MpCompat.RegisterLambdaDelegate(type, CareMenuMethod, new[] { "primaryHediff" }, 2);
+            MpCompat.RegisterLambdaDelegate(type, CareMenuMethod, new[] { "CS$<>8__locals1/affectedHediffs", "mc" }, 3);
+
+            // The bed-rest option also captures the comp's set of ignored hediffs, which can't be synced.
+            // Every peer reads its own, as the menu would have.
+            var bedRest = MpMethodUtil.GetLambda(type, CareMenuMethod, lambdaOrdinal: 0);
+            bedRestSetField = AccessTools.FieldRefAccess<HashSet<Hediff>>(bedRest.DeclaringType, "set");
+            var compType = AccessTools.TypeByName("SmartMedicine.PriorityCareSettingsComp");
+            getIgnoredHediffs = AccessTools.MethodDelegate<Func<HashSet<Hediff>>>(AccessTools.Method(compType, "GetIgnore"));
+            MpCompat.harmony.Patch(bedRest, prefix: new HarmonyMethod(typeof(SmartMedicine), nameof(PreBedRest)));
+        }
+
+        private static void PreBedRest(object __instance) => bedRestSetField(__instance) = getIgnoredHediffs();
 
         private static bool PreSetStockCount(Pawn pawn, ThingDef thingDef, int count)
         {
