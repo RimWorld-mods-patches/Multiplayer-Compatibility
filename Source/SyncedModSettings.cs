@@ -84,7 +84,8 @@ internal sealed class SyncedModSettings
     /// replaced others or on leaving the game. It does not run around a draw of the window, whose fields may hold a
     /// change that is not made yet. It runs on colony switches, inside the tick, so it must be cheap.
     /// </param>
-    public static void Register(ModContentPack content, Type modType, Setting[] settings,
+    /// <returns>The mod's settings, to read a colony's values from.</returns>
+    public static SyncedModSettings Register(ModContentPack content, Type modType, Setting[] settings,
         Action<Mod> fieldsChanged = null, Action installedChanged = null)
     {
         if (Mods.Count == 0)
@@ -93,10 +94,24 @@ internal sealed class SyncedModSettings
         }
 
         var id = content.ModMetaData.PackageIdNonUnique.ToLowerInvariant();
-        Mods.Add(new SyncedModSettings(id, modType, settings, fieldsChanged, installedChanged));
+        var mod = new SyncedModSettings(id, modType, settings, fieldsChanged, installedChanged);
+        Mods.Add(mod);
         MpCompat.harmony.Patch(AccessTools.DeclaredMethod(modType, nameof(Mod.DoSettingsWindowContents)),
             prefix: new HarmonyMethod(typeof(SyncedModSettings), nameof(PreDraw)),
             finalizer: new HarmonyMethod(typeof(SyncedModSettings), nameof(PostDraw)));
+        return mod;
+    }
+
+    /// <summary>Whether a multiplayer game with values for the mod is running, so that its fields hold a colony's.</summary>
+    public bool IsActive => _default != null;
+
+    /// <summary>
+    /// A colony's value for the setting at the index it was registered at, whichever colony is active; the host's
+    /// settings' when the colony is null. Only while <see cref="IsActive"/>.
+    /// </summary>
+    public T ValueOf<T>(Faction colony, int setting)
+    {
+        return (T)(colony == null ? _default : RecordOf(colony.loadID))[setting];
     }
 
     private static void PatchMultiplayer()
