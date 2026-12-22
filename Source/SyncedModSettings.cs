@@ -40,6 +40,7 @@ internal sealed class SyncedModSettings
     private readonly Type _modType;
     private readonly Setting[] _settings;
     private readonly Action<Mod> _fieldsChanged;
+    private readonly Action _installedChanged;
 
     // What the fields held before the game's values replaced them: this player's own settings.
     private object[] _personal;
@@ -56,12 +57,14 @@ internal sealed class SyncedModSettings
     private readonly Dictionary<int, Edit[]> _edits = [];
     private readonly object[] _shown;
 
-    private SyncedModSettings(string modId, Type modType, Setting[] settings, Action<Mod> fieldsChanged)
+    private SyncedModSettings(string modId, Type modType, Setting[] settings, Action<Mod> fieldsChanged,
+        Action installedChanged)
     {
         _modId = modId;
         _modType = modType;
         _settings = settings;
         _fieldsChanged = fieldsChanged;
+        _installedChanged = installedChanged;
         _shown = new object[settings.Length];
     }
 
@@ -76,8 +79,13 @@ internal sealed class SyncedModSettings
     /// Brings what the Mod class derives from the fields for its window up to date, after the fields changed around a
     /// draw of the window or on leaving the game.
     /// </param>
+    /// <param name="installedChanged">
+    /// Brings what the game derives from the fields, such as a def's value, up to date, after the active colony's values
+    /// replaced others or on leaving the game. It does not run around a draw of the window, whose fields may hold a
+    /// change that is not made yet. It runs on colony switches, inside the tick, so it must be cheap.
+    /// </param>
     public static void Register(ModContentPack content, Type modType, Setting[] settings,
-        Action<Mod> fieldsChanged = null)
+        Action<Mod> fieldsChanged = null, Action installedChanged = null)
     {
         if (Mods.Count == 0)
         {
@@ -85,7 +93,7 @@ internal sealed class SyncedModSettings
         }
 
         var id = content.ModMetaData.PackageIdNonUnique.ToLowerInvariant();
-        Mods.Add(new SyncedModSettings(id, modType, settings, fieldsChanged));
+        Mods.Add(new SyncedModSettings(id, modType, settings, fieldsChanged, installedChanged));
         MpCompat.harmony.Patch(AccessTools.DeclaredMethod(modType, nameof(Mod.DoSettingsWindowContents)),
             prefix: new HarmonyMethod(typeof(SyncedModSettings), nameof(PreDraw)),
             finalizer: new HarmonyMethod(typeof(SyncedModSettings), nameof(PostDraw)));
@@ -163,6 +171,7 @@ internal sealed class SyncedModSettings
             {
                 mod._installed = record;
                 mod.WriteFields(record);
+                mod._installedChanged?.Invoke();
             }
         }
     }
@@ -411,6 +420,7 @@ internal sealed class SyncedModSettings
     {
         WriteFields(personal);
         _fieldsChanged?.Invoke(LoadedModManager.GetMod(_modType));
+        _installedChanged?.Invoke();
     }
 
     // The settings window writes the settings as it closes. During the game the fields hold a colony's values, which
