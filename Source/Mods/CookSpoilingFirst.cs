@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using HarmonyLib;
 using Multiplayer.API;
 using RimWorld;
@@ -16,9 +17,25 @@ internal class CookSpoilingFirst
 
     private static AccessTools.FieldRef<Dictionary<(Pawn, Bill), (List<ThingCount>, int)>> _ingredientCache;
 
-    // The loader passes the mod's content pack; this patch has no use for it.
-    public CookSpoilingFirst(ModContentPack _)
+    private static Func<object> _modSettings;
+    private static AccessTools.FieldRef<object, bool> _restrictToHomeZone;
+    private static object _settings;
+
+    public CookSpoilingFirst(ModContentPack mod)
     {
+        // The search reads the home-zone limit from each player's own settings. A cook who has a pick in the cache
+        // below keeps it after a change, as in single player.
+        var modType = AccessTools.TypeByName("CookSpoilingFirst.CookSpoilingFirstMod");
+        _modSettings = AccessTools.MethodDelegate<Func<object>>(AccessTools.DeclaredPropertyGetter(modType, "Settings"));
+        _restrictToHomeZone = AccessTools.FieldRefAccess<bool>(
+            AccessTools.TypeByName("CookSpoilingFirst.CookSpoilingFirstSettings"), "restrictToHomeZone");
+        SyncedModSettings.Register(mod, modType,
+        [
+            // The settings object is looked up on first use: the mod may load after compat.
+            new SyncedModSettings.Setting<bool>("restrictToHomeZone",
+                () => ref _restrictToHomeZone(_settings ??= _modSettings())),
+        ]);
+
         // The mod's postfix on WorkGiver_DoBill.TryFindBestBillIngredients keeps each cook's pick for a bill for 600
         // ticks, in a static cache the game does not save.
         _ingredientCache = AccessTools.StaticFieldRefAccess<Dictionary<(Pawn, Bill), (List<ThingCount>, int)>>(
