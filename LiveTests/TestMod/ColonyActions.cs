@@ -20,7 +20,7 @@ namespace LiveTests;
 // for the colony of the peer that asks for it: what it spawns is that colony's, or allowed for that colony only.
 public static partial class Actions
 {
-    // How many times the starting pawns may be drawn again before one of them can haul.
+    // How many times the starting pawns may be drawn before they suit the suite.
     private const int StartingPawnDraws = 20;
 
     private static bool multifactionArmed;
@@ -57,7 +57,8 @@ public static partial class Actions
     /// <summary>
     /// Founds a colony with the name "name" from this peer, a spectator, with Multiplayer's own colony tab and page of
     /// starting pawns. It settles on the nearest free tile with the first colony's biome and no mountains. The pawns
-    /// are drawn again until one can haul, as a player would.
+    /// are drawn again, as a player would, until one can haul and none has an addiction: Multiplayer does not fully
+    /// load a sent pawn with one, and both games log errors.
     /// </summary>
     [DebugAction(Category, "Live: found colony", allowedGameStates = AllowedGameStates.Playing)]
     public static void FoundColony()
@@ -77,6 +78,7 @@ public static partial class Actions
             Require(page != null, "The page of starting pawns did not open; with Ideology another page comes first");
             var pawns = Find.GameInitData.startingAndOptionalPawns.Take(Find.GameInitData.startingPawnCount).ToList();
             if (pawns.Any(p => !p.WorkTypeIsDisabled(WorkTypeDefOf.Hauling))
+                && !pawns.Any(p => p.health.hediffSet.hediffs.Any(h => h is Hediff_Addiction))
                 && !StartingPawnUtility.RequiredWorkTypesDisabledForEveryone().Any())
             {
                 AccessTools.Method(typeof(Page), "DoNext").Invoke(page, null);
@@ -88,7 +90,8 @@ public static partial class Actions
             }
 
             page.Close(doCloseSound: false);
-            Require(draw < StartingPawnDraws, $"No starting pawn can haul after {draw} draws");
+            Require(draw < StartingPawnDraws,
+                $"No starting pawns without an addiction, one of them a hauler, after {draw} draws");
         }
     }
 
@@ -131,6 +134,22 @@ public static partial class Actions
     {
         var closed = Find.WindowStack.TryRemove(typeof(Dialog_NodeTree), doCloseSound: false);
         Emit("opening_text_closed", new { closed });
+    }
+
+    /// <summary>
+    /// Sets the harness's no-threats settings for every colony and the spectators, on this peer. The harness sets them
+    /// for the active colony only. Multiplayer copies a new colony's storyteller from the faction each peer is in, the
+    /// host's colony on one and the spectators on the other, so without this the peers would generate different maps.
+    /// </summary>
+    [DebugAction(Category, "Live: no threats", allowedGameStates = AllowedGameStates.Playing)]
+    public static void NoThreats()
+    {
+        foreach (var data in MP.WorldComp.factionData.Values)
+        {
+            StartingGame.KeepThreatsOff(data.storyteller.difficulty);
+        }
+
+        Emit("no_threats", new { colonies = MP.WorldComp.factionData.Count });
     }
 
     private static Faction Colony(string name)

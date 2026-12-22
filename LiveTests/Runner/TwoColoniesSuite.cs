@@ -105,6 +105,7 @@ internal sealed class TwoColoniesSuite : CompatSuite
         }
 
         _a = (int)before["own"]!["colony"]!;
+        await NoThreatsAsync();
         var asked = (JsonObject)(await client.RequestAsync("found colony", "colony_requested",
             new JsonObject { ["name"] = ColonyB }, ct, timeoutSeconds: 120)).DeepClone();
         // Each peer generates the map in a long event of its own, and the client then takes the colony.
@@ -233,6 +234,17 @@ internal sealed class TwoColoniesSuite : CompatSuite
             await client.RequestAsync("take colony", "colony_taken", new JsonObject { ["name"] = ColonyB }, ct);
             await Until(async () => (int?)(await ColoniesAsync(client))["own"]!["colony"] == _b, 20,
                 "The client did not get its colony back");
+        }
+
+        await NoThreatsAsync();
+    }
+
+    // Again after every load: the harness then sets them for the active colony only.
+    private async Task NoThreatsAsync()
+    {
+        foreach (var peer in Peers)
+        {
+            await peer.EventAsync("no threats", "no_threats", ct);
         }
     }
 
