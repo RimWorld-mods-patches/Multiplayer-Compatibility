@@ -394,6 +394,14 @@ public static partial class Actions
         return type == typeof(string) ? text : Convert.ChangeType(text, type, CultureInfo.InvariantCulture);
     }
 
+    /// <summary>Lets this peer's game log its full number of messages again, before it stops to avoid spam.</summary>
+    [DebugAction(Category, "Live: renew log", allowedGameStates = AllowedGameStates.Playing)]
+    public static void RenewLog()
+    {
+        Log.ResetMessageCount();
+        Emit("log_renewed", new { });
+    }
+
     /// <summary>
     /// On this peer only, as a player does in Geological Landforms' landforms tab: disables the landforms "disable"
     /// (their IDs, or "all" for every landform a world tile can have), or enables every landform with "disable": [],

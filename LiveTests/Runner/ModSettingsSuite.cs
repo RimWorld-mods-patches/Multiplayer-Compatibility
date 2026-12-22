@@ -220,10 +220,18 @@ internal sealed class ModSettingsSuite : CompatSuite
         ];
     }
 
+    // The game stops logging after 10000 messages, and with it the events the cases read. The host plays through the
+    // whole suite, long enough to get there; the client starts afresh with each join.
+    private async Task RenewHostLogAsync()
+    {
+        await host.RequestAsync("renew log", "log_renewed", new JsonObject(), ct);
+    }
+
     // Part a: the mod's settings differed at the join, and the client took the host's. The client's settings files are
     // then the host's, so a warm join after a failure meets no mismatch.
     private async Task<JsonNode> AtJoinAsync(string mod, Func<Task<JsonNode>> check)
     {
+        await RenewHostLogAsync();
         HostConfigs();
         try
         {
@@ -251,6 +259,7 @@ internal sealed class ModSettingsSuite : CompatSuite
     // still playing by the change is brought back by a warm join, so the next case starts from the host's settings.
     private async Task<JsonNode> MidGameAsync(Func<Task<JsonNode>> change)
     {
+        await RenewHostLogAsync();
         HostConfigs();
         try
         {
