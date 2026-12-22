@@ -9,6 +9,7 @@ using System.Text.Json;
 using HarmonyLib;
 using LudeonTK;
 using Multiplayer.Client;
+using Multiplayer.Client.Factions;
 using RimWorld;
 using Verse;
 using Verse.AI.Group;
@@ -28,8 +29,13 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnVisitor));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SetHomeAt));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(PlaceMeal));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(MakeDirt));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(RoomColonies));
         RegisterSyncedSettings();
         StateGroups["rooms"] = RoomsState;
+        StateGroups["room_beauty"] = RoomBeautyState;
+        StateGroups["beauty_needs"] = BeautyNeedsState;
+        StateGroups["room_colonies"] = _ => roomColonyReads;
         StateGroups["lords"] = LordsState;
         StateGroups["built"] = BuiltState;
         StateGroups["experience"] = ExperienceState;
@@ -144,6 +150,174 @@ public static partial class Actions
         }
 
         return rooms;
+    }
+
+    // What the game holds for each named thing's room; asking makes it compute a room that changed, on this peer only.
+    private static object RoomBeautyState(JsonElement names)
+    {
+        return Names(names).ToDictionary(n => n, n =>
+        {
+            var room = NamedThing(n).GetRoom();
+            Require(room != null, $"{n} stands in no room");
+            return (object)new Dictionary<string, object>
+            {
+                ["beauty"] = Number(room.GetStat(RoomStatDefOf.Beauty)),
+                ["impressiveness"] = Number(room.GetStat(RoomStatDefOf.Impressiveness)),
+                ["wealth"] = Number(room.GetStat(RoomStatDefOf.Wealth)),
+                ["space"] = Number(room.GetStat(RoomStatDefOf.Space)),
+                ["cleanliness"] = Number(room.GetStat(RoomStatDefOf.Cleanliness)),
+                ["dirt"] = room.ContainedAndAdjacentThings.Count(t => t.def.defName == "Filth_Dirt"),
+            };
+        });
+    }
+
+    // What each named pawn sees now, and the beauty need that follows it slowly.
+    private static object BeautyNeedsState(JsonElement names)
+    {
+        return Names(names).ToDictionary(n => n, n =>
+        {
+            var pawn = NamedPawn(n);
+            var need = pawn.needs.beauty;
+            Require(need != null, $"{n} has no need for beauty");
+            BeautyUtility.FillBeautyRelevantCells(pawn.PositionHeld, pawn.MapHeld);
+            var cells = BeautyUtility.beautyRelevantCells.Count;
+            return (object)new Dictionary<string, object>
+            {
+                ["sees"] = Number(need.CurrentInstantBeauty()), ["level_now"] = Number(need.CurInstantLevel),
+                ["level"] = need.CurLevel.ToString("R", CultureInfo.InvariantCulture), ["cells"] = cells,
+            };
+        });
+    }
+
+    private static string Number(float value)
+    {
+        return value.ToString("F3", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Puts one layer of dirt on "count" cells of the named thing "in"'s room, on every peer. For example
+    /// {"in": "bed", "count": 10}.
+    /// </summary>
+    [DebugAction(Category, "Live: dirt", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void DirtRequest()
+    {
+        var request = Request();
+        MakeDirt(Str(request, "in"), Int(request, "count", 10));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void MakeDirt(string inRoomOf, int count)
+    {
+        RequireSynchronized("Dirt must be made on every peer");
+        var thing = NamedThing(inRoomOf);
+        var room = thing.GetRoom();
+        Require(room is { ProperRoom: true }, $"{inRoomOf} stands in no closed room");
+        var dirt = DefDatabase<ThingDef>.GetNamed("Filth_Dirt");
+        var cells = room.Cells.Where(c => c.Standable(thing.Map) && c.GetFirstThing(thing.Map, dirt) == null)
+            .OrderBy(c => c.x).ThenBy(c => c.z).Take(count).ToList();
+        Require(cells.Count == count, $"Only {cells.Count} cells of the room are free, not {count}");
+        foreach (var cell in cells)
+        {
+            // Placed itself: the game's own way may refuse a floor, or put the dirt next to it.
+            GenSpawn.Spawn(ThingMaker.MakeThing(dirt), cell, thing.Map);
+        }
+
+        Emit("dirt", new { cells = cells.Select(c => c.ToString()).ToArray() });
+    }
+
+    private static Dictionary<string, object> roomColonyReads;
+
+    /// <summary>
+    /// On every peer, gives a second colony "values" for the settings compat keeps for "mod", and reads the beauty of
+    /// the named thing "in"'s room and what the named "pawn" sees: with each colony active, computed afresh each time,
+    /// and with the map, then the pawn, the other colony's for a moment without the game being told. Then measures
+    /// reads. For example {"mod": "a.b", "in": "bed", "pawn": "looker", "values": {"x": "True"}}.
+    /// </summary>
+    [DebugAction(Category, "Live: room colonies", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void RoomColoniesRequest()
+    {
+        var request = Request();
+        var values = request.GetProperty("values").EnumerateObject().ToList();
+        RoomColonies(Str(request, "mod"), Str(request, "in"), Str(request, "pawn"), values.Select(v => v.Name).ToArray(),
+            values.Select(v => v.Value.GetString()).ToArray());
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void RoomColonies(string mod, string inRoomOf, string pawnName, string[] names, string[] values)
+    {
+        RequireSynchronized("Both peers must give the colony its settings");
+        var thing = NamedThing(inRoomOf);
+        var room = thing.GetRoom();
+        var pawn = NamedPawn(pawnName);
+        var need = pawn.needs.beauty;
+        var own = Find.FactionManager.OfPlayer;
+        var other = new Faction { loadID = OtherColony, def = own.def };
+        var reads = new Dictionary<string, object>();
+        void Read(string when) => reads[when] = new Dictionary<string, object>
+        {
+            ["beauty"] = Number(room.GetStat(RoomStatDefOf.Beauty)),
+            ["impressiveness"] = Number(room.GetStat(RoomStatDefOf.Impressiveness)),
+            ["sees"] = Number(need.CurrentInstantBeauty()), ["level_now"] = Number(need.CurInstantLevel),
+        };
+        // Sets the field itself: the game is not to be told, and gets its own value back.
+        void ReadWithOther(object holder, string when)
+        {
+            var field = Traverse.Create(holder).Field("factionInt");
+            var before = field.GetValue();
+            field.SetValue(other);
+            try
+            {
+                // The first to ask about the room is not a stat but what it would become.
+                room.GetRoomRoleIfBuildingPlaced(ThingDefOf.Bed);
+                Read(when);
+            }
+            finally
+            {
+                field.SetValue(before);
+            }
+        }
+
+        Read("own colony");
+        FactionExtensions.PushFaction(null, other);
+        try
+        {
+            AccessTools.Method("Multiplayer.Compat.SyncedModSettings:ChangeSettings")
+                .Invoke(null, [mod, names, values, "test"]);
+            room.Notify_BedTypeChanged();
+            Read("other colony looks first");
+        }
+        finally
+        {
+            FactionExtensions.PopFaction();
+        }
+
+        Read("own colony looks second");
+        room.Notify_BedTypeChanged();
+        Read("own colony looks first");
+
+        ReadWithOther(thing.Map.Parent, "map is the other colony's");
+        room.GetRoomRoleIfBuildingPlaced(ThingDefOf.Bed);
+        Read("map is the own colony's again");
+        ReadWithOther(pawn, "pawn is the other colony's");
+        roomColonyReads = reads;
+        Emit("room_colonies", new
+        {
+            reads,
+            stat_ns = Measure(200000, () => room.GetStat(RoomStatDefOf.Beauty)),
+            need_ns = Measure(2000, () => _ = need.CurInstantLevel),
+        });
+    }
+
+    // Nanoseconds for one call.
+    private static double Measure(int rounds, Action call)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < rounds; i++)
+        {
+            call();
+        }
+
+        return watch.Elapsed.TotalMilliseconds * 1e6 / rounds;
     }
 
     /// <summary>

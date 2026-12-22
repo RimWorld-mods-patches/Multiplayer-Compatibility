@@ -94,7 +94,7 @@ internal sealed class ModSettingsSuite : CompatSuite
         new Dictionary<string, string>
         {
             [RealisticRooms + ":RealisticRoomsMod"] = Settings("RealisticRoomsRewritten.RealisticRoomsSettings",
-                new XElement("minSpaceSomewhatSpacious", SpaciousFrom)),
+                new XElement("minSpaceSomewhatSpacious", SpaciousFrom), new XElement("filthTweakEnabled", "False")),
             [Stonecutting] = Settings("StonecuttingExtended.Settings.StonecuttingSettings",
                 new XElement("UsedSkill", "Art")),
             [FullArmor + ":FullArmor"] = Settings("FullArmor.FullArmorSettingsData", new XElement("apparelOverrides",
@@ -124,7 +124,8 @@ internal sealed class ModSettingsSuite : CompatSuite
 
     protected override string Prefix => "SET";
 
-    protected override string[] CompatFor => [DestroyItem, TradingSpot, CookSpoilingFirst, Stonecutting];
+    protected override string[] CompatFor =>
+        [DestroyItem, TradingSpot, CookSpoilingFirst, Stonecutting, RealisticRooms];
 
     protected override ConfigSync JoinConfigs => ConfigSync.Accept;
 
@@ -138,7 +139,7 @@ internal sealed class ModSettingsSuite : CompatSuite
         [
             new("SET02a", "Realistic Rooms' space stages, the client's at start, are the host's after config sync: "
                 + "a 5x5 bedroom's stage agrees",
-                () => AtJoinAsync(RealisticRooms, () => RoomStageAsync(false))),
+                () => AtJoinAsync(RealisticRooms, RoomStageAtStartAsync)),
             new("SET03a", "Stonecutting Extended's skill, Artistic on the client at start, is the host's Crafting "
                 + "after config sync",
                 () => AtJoinAsync(Stonecutting, () => WaitRecipeSkillAsync("Crafting"))),
@@ -163,9 +164,18 @@ internal sealed class ModSettingsSuite : CompatSuite
             new("SET11a", "Chemfuel Production XP's learn factor, 1 on the client at start, is the host's after config "
                 + "sync",
                 () => AtJoinAsync(XmlExtensions, ChemfuelFactorAsync)),
-            new("SET02b", "Client raises Realistic Rooms' somewhat-spacious threshold mid-game; the 5x5 bedroom's "
-                + "space stage agrees",
-                () => MidGameAsync(() => RoomStageAsync(true))),
+            new("SET02b", "Client raises Realistic Rooms' somewhat-spacious threshold mid-game; the 5x5 bedroom is only "
+                + "average-sized on both peers",
+                () => MidGameAsync(RoomStageMidGameAsync)),
+            new("SET02c", "Client rejoins after the change to Realistic Rooms; the 5x5 bedroom is still average-sized on "
+                + "both peers",
+                () => MidGameAsync(RoomStageAfterRejoinAsync)),
+            new("SET02d", "Client turns off Realistic Rooms' filth tweak after only it has looked at a dirty bedroom; the "
+                + "room and the pawn in it get the uglier dirt on both peers, and the room still after a rejoin",
+                () => MidGameAsync(FilthTweakAsync)),
+            new("SET02e", "Two colonies with and without the filth tweak: a room has the beauty of its map's colony and a "
+                + "pawn sees that of their own, whoever looks first",
+                () => MidGameAsync(FilthColoniesAsync)),
             new("SET03b", "Client sets Stonecutting Extended's skill to Artistic mid-game; on both peers a pawn who cuts "
                 + "blocks learns Artistic",
                 () => MidGameAsync(StonecuttingMidGameAsync)),
@@ -363,9 +373,210 @@ internal sealed class ModSettingsSuite : CompatSuite
 
     // SET02: a 5x5 bedroom, and its space stage under Realistic Rooms' thresholds, which its settings window writes
     // into the Space room stat each time it draws.
-    private async Task<JsonNode> RoomStageAsync(bool midGame)
+    private const string Bed = "set02 bed";
+    private const string AverageSized = "average-sized";
+    private const string SomewhatSpaciousSlider = "slider 3";
+    private const string FilthLabel = "Enable Dirt and Sand filth to be -4 Beauty";
+
+    private async Task<JsonNode> RoomStageAsync(string stage)
     {
-        const string Bed = "set02 bed";
+        await BedroomAsync();
+        await host.InvokeAsync("pause", ct);
+        var state = new JsonObject { ["rooms"] = new JsonArray(Bed) };
+        return Arr(await WaitState(state, s => (string?)s["rooms"]?[Bed]?["space_stage"] == stage));
+    }
+
+    private async Task<JsonNode> RoomStageAtStartAsync()
+    {
+        await WaitSettingAsync(RealisticRooms, "filthTweakEnabled", "True");
+        return await RoomStageAsync(SomewhatSpacious);
+    }
+
+    private async Task<JsonNode> RoomStageMidGameAsync()
+    {
+        await RoomStageAsync(SomewhatSpacious);
+        var used = await UseSettingsAsync(client, RealisticRooms, [(SomewhatSpaciousSlider, SpaciousFrom)]);
+        return new JsonObject { ["set"] = used, ["state"] = await RoomStageAsync(AverageSized) };
+    }
+
+    // SET02c: SET02b's change is in the game the client loads as it joins again.
+    private async Task<JsonNode> RoomStageAfterRejoinAsync()
+    {
+        // On its own too, whatever became of SET02b.
+        await UseSettingsAsync(client, RealisticRooms, [(SomewhatSpaciousSlider, SpaciousFrom)]);
+        await RoomStageAsync(AverageSized);
+        MatchClientConfigsToHost();
+        var join = await WarmJoinAsync();
+        return new JsonObject { ["join"] = join, ["state"] = await RoomStageAsync(AverageSized) };
+    }
+
+    // The dirt SET02d and SET02e look at: one layer on this many of the bedroom's 25 cells.
+    private const int DirtyCells = 10;
+
+    // A dirty bedroom with a pawn who can see, the filth tweak on, and the game paused.
+    private async Task<string> DirtyBedroomAsync(string part)
+    {
+        var looker = $"set02{part} looker";
+        await BedroomAsync();
+        await host.InvokeAsync("pause", ct);
+        await SetColonySettingsAsync(new JsonObject { ["filthTweakEnabled"] = "True" }, RealisticRooms);
+        await WaitSettingAsync(RealisticRooms, "filthTweakEnabled", "True");
+        await host.RequestAsync("destroy", "destroyed", new JsonObject
+        {
+            ["names"] = new JsonArray("set02d looker"), ["if_present"] = true, ["defs"] = new JsonArray("Filth_Dirt"),
+        }, ct);
+        // No work, so they do not clean.
+        await host.RequestAsync("colonist", "spawned", new JsonObject
+        {
+            ["name"] = looker, ["near"] = Bed, ["work"] = new JsonArray(), ["only"] = true, ["joy"] = 1,
+        }, ct);
+        await host.RequestAsync("dirt", "dirt", new JsonObject { ["in"] = Bed, ["count"] = DirtyCells }, ct);
+        return looker;
+    }
+
+    // The beauty of one layer of dirt, 0.3 of it under a roof, with the tweak and without. A room of 25 cells divides
+    // the beauty of its cells by 32.5.
+    private const double TweakedDirt = -4 * 0.3;
+    private const double UntweakedDirt = -12 * 0.3;
+    private const double RoomDivisor = 32.5;
+
+    // SET02d.
+    private async Task<JsonNode> FilthTweakAsync()
+    {
+        var looker = await DirtyBedroomAsync("d");
+        var state = new JsonObject { ["room_beauty"] = new JsonArray(Bed), ["beauty_needs"] = new JsonArray(looker) };
+        // Only the client looks: its game keeps what it computed, for the room and, this tick, for the pawn.
+        var before = await client.RequestAsync("state", "state", (JsonObject)state.DeepClone(), ct);
+        var used = await UseSettingsAsync(client, RealisticRooms, [(FilthLabel, false)]);
+        await WaitSettingAsync(RealisticRooms, "filthTweakEnabled", "False");
+        var after = await WaitPeersAsync(state, []);
+        var evidence = new JsonObject { ["set"] = used, ["before"] = before.DeepClone(), ["after"] = Arr(after) };
+        // What the room would have without dirt, by what the client read before the change.
+        var clean = RoomNumber(before, "beauty") - (RoomNumber(before, "dirt") * TweakedDirt / RoomDivisor);
+        RequireUntweakedRoom(after, clean, evidence);
+        foreach (var peer in after)
+        {
+            var now = peer["state"]!.AsObject();
+            var loss = DirtyCells * (TweakedDirt - UntweakedDirt) / Seen(now, looker, "cells");
+            RequireNear(Seen(now, looker, "sees"), Seen(before, looker, "sees") - loss, "What the pawn sees", evidence);
+            // The game takes a tenth of it.
+            RequireNear(Seen(now, looker, "level_now"), Seen(before, looker, "level_now") - (loss / 10),
+                "The level the pawn's need goes to", evidence);
+        }
+
+        // The need follows what the pawn sees every 150 ticks: two rounds.
+        var tick = (int)(await host.RequestAsync("state", "state", (JsonObject)state.DeepClone(), ct))["tick"]!;
+        await RunUntilStateAsync(state, r => (int)r["tick"]! >= (tick + 300), 60);
+        var later = await WaitPeersAsync(state, []);
+        evidence["later"] = Arr(later);
+        RequireUntweakedRoom(later, clean, evidence);
+
+        MatchClientConfigsToHost();
+        evidence["join"] = await WarmJoinAsync();
+        await host.InvokeAsync("pause", ct);
+        var joined = await WaitPeersAsync(state, []);
+        evidence["joined"] = Arr(joined);
+        RequireUntweakedRoom(joined, clean, evidence);
+        return evidence;
+    }
+
+    // The dirt is counted each time: the pawn may carry some about.
+    private static void RequireUntweakedRoom(JsonObject[] pair, double clean, JsonObject evidence)
+    {
+        foreach (var peer in pair)
+        {
+            var room = peer["state"]!.AsObject();
+            var beauty = clean + (RoomNumber(room, "dirt") * UntweakedDirt / RoomDivisor);
+            RequireNear(RoomNumber(room, "beauty"), beauty, "The room's beauty", evidence);
+            RequireNear(RoomNumber(room, "impressiveness"), Impressiveness(room, beauty), "The room's impressiveness",
+                evidence);
+        }
+    }
+
+    private static void RequireNear(double value, double expected, string what, JsonObject evidence)
+    {
+        if (Math.Abs(value - expected) > 0.02)
+        {
+            throw new CaseFailure($"{what} is {value:F3}, not {expected:F3}", evidence);
+        }
+    }
+
+    // As the game computes it, from the room's other stats.
+    private static double Impressiveness(JsonObject room, double beauty)
+    {
+        double[] factors =
+        [
+            Factor(RoomNumber(room, "wealth") / 1500), Factor(beauty / 3), Factor(RoomNumber(room, "space") / 125),
+            Factor(1 + (Math.Min(RoomNumber(room, "cleanliness"), 0) / 2.5)),
+        ];
+        var score = factors.Average() + ((factors.Min() - factors.Average()) * 0.35);
+        var most = factors[2] * 5;
+        return 100 * (score > most ? score + ((most - score) * 0.75) : score);
+
+        static double Factor(double value)
+        {
+            return Math.Abs(value) < 1 ? value : Math.Sign(value) * (1 + Math.Log(Math.Abs(value)));
+        }
+    }
+
+    private static double RoomNumber(JsonObject state, string name)
+    {
+        return ParseNumber(state["room_beauty"]![Bed]![name]!);
+    }
+
+    private static double Seen(JsonObject state, string pawn, string name)
+    {
+        return ParseNumber(state["beauty_needs"]![pawn]![name]!);
+    }
+
+    private static double ParseNumber(JsonNode number)
+    {
+        return double.Parse(number.ToString(), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    // SET02e. Their own colony has the tweak, the other does not; the pawn and, but for a moment, the map are the first's.
+    private async Task<JsonNode> FilthColoniesAsync()
+    {
+        var looker = await DirtyBedroomAsync("e");
+        var measured = (JsonObject)(await host.RequestAsync("room colonies", "room_colonies", new JsonObject
+        {
+            ["mod"] = RealisticRooms, ["in"] = Bed, ["pawn"] = looker,
+            ["values"] = new JsonObject { ["filthTweakEnabled"] = "False" },
+        }, ct)).DeepClone();
+        var state = new JsonObject
+        {
+            ["room_colonies"] = new JsonArray(), ["room_beauty"] = new JsonArray(Bed),
+            ["beauty_needs"] = new JsonArray(looker),
+        };
+        var pair = await WaitPeersAsync(state, []);
+        var evidence = new JsonObject { ["measured"] = measured, ["state"] = Arr(pair) };
+        foreach (var peer in pair)
+        {
+            var now = peer["state"]!.AsObject();
+            var reads = now["room_colonies"]!.AsObject();
+            var own = reads["own colony"]!.AsObject();
+            var loss = DirtyCells * (TweakedDirt - UntweakedDirt);
+            foreach (var (when, read) in reads)
+            {
+                var othersMap = when == "map is the other colony's";
+                var othersPawn = when == "pawn is the other colony's";
+                var beauty = ParseNumber(own["beauty"]!) - (othersMap ? loss / RoomDivisor : 0);
+                RequireNear(ParseNumber(read!["beauty"]!), beauty, $"\"{when}\": the room's beauty", evidence);
+                RequireNear(ParseNumber(read["impressiveness"]!), Impressiveness(now, beauty),
+                    $"\"{when}\": the room's impressiveness", evidence);
+                var less = othersPawn ? loss / Seen(now, looker, "cells") : 0;
+                RequireNear(ParseNumber(read["sees"]!), ParseNumber(own["sees"]!) - less,
+                    $"\"{when}\": what the pawn sees", evidence);
+                RequireNear(ParseNumber(read["level_now"]!), ParseNumber(own["level_now"]!) - (less / 10),
+                    $"\"{when}\": the level the pawn's need goes to", evidence);
+            }
+        }
+
+        return evidence;
+    }
+
+    private async Task BedroomAsync()
+    {
         if (_built.Add(Bed))
         {
             await host.RequestAsync("spawn stuffed", "spawned", new JsonObject
@@ -375,14 +586,6 @@ internal sealed class ModSettingsSuite : CompatSuite
             await host.RequestAsync("room", "room_built", new JsonObject { ["around"] = Bed, ["radius"] = 2 }, ct);
             await WaitInspect(i => Spawned(i, Bed));
         }
-
-        var set = midGame
-            ? await SetSetting(client, RealisticRooms, "minSpaceSomewhatSpacious", SpaciousFrom, window: true)
-            : null;
-        await host.InvokeAsync("pause", ct);
-        var state = new JsonObject { ["rooms"] = new JsonArray(Bed) };
-        var pair = await WaitState(state, s => (string?)s["rooms"]?[Bed]?["space_stage"] == SomewhatSpacious);
-        return new JsonObject { ["set"] = set?.DeepClone(), ["state"] = Arr(pair) };
     }
 
     private async Task<JsonNode> StonecuttingMidGameAsync()

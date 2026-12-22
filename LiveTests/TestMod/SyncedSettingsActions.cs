@@ -30,6 +30,7 @@ public static partial class Actions
     private static Dialog_ModSettings controlWindow;
     private static bool controlsHooked, controlUsedThisDraw, controlWindowDrawing;
     private static JsonElement? controlCloseState;
+    private static int slidersDrawn;
     private static int controlDrawsLeft, controlIdleDraws, controlDraws;
 
     private static void RegisterSyncedSettings()
@@ -87,18 +88,19 @@ public static partial class Actions
         var values = request.GetProperty("values").EnumerateObject().ToList();
         AccessTools.Method("Multiplayer.Compat.SyncedModSettings:ChangeSettings").Invoke(null,
         [
-            Str(request, "mod"), values.Select(v => v.Name).ToArray(), values.Select(v => v.Value.GetString()).ToArray(),
-            "test",
+            Str(request, "mod"), values.Select(v => v.Name).ToArray(),
+            values.Select(v => v.Value.GetString()).ToArray(), "test",
         ]);
         Emit("colony_settings", new { });
     }
 
     /// <summary>
     /// Opens the settings window of "mod" (a package ID) on this peer, uses its controls and closes it. "steps" lists
-    /// what to do, one step in each draw: "control" is the start of a control's label, and "value" what it gives the
-    /// window, a bool for a checkbox, a number for a slider and true for a radio button. "idle" is how many more times the window then draws
-    /// untouched, and with "hold" the mouse button counts as held until the window closes, as in a slider's drag. "state"
-    /// is a state request, answered as "at_close" right after the window closed, before any command it sent can run. For
+    /// what to do, one step in each draw: "control" is the start of a control's label, or "slider 3" for the third
+    /// slider the window draws, for one without a label, and "value" what it gives the window, a bool for a checkbox,
+    /// a number for a slider and true for a radio button. "idle" is how many more times the window then draws untouched,
+    /// and with "hold" the mouse button counts as held until the window closes, as in a slider's drag. "state" is a
+    /// state request, answered as "at_close" right after the window closed, before any command it sent can run. For
     /// example {"mod": "author.mymod", "steps": [{"control": "Fast mode", "value": true}], "idle": 5}.
     /// </summary>
     [DebugAction(Category, "Live: use settings", allowedGameStates = AllowedGameStates.Playing)]
@@ -139,6 +141,12 @@ public static partial class Actions
             postfix: new HarmonyMethod(typeof(Actions), nameof(UseCheckbox)));
         GuiHarmony.Patch(AccessTools.Method(typeof(Widgets), nameof(Widgets.RadioButtonLabeled)),
             postfix: new HarmonyMethod(typeof(Actions), nameof(UseRadioButton)));
+        GuiHarmony.Patch(AccessTools.Method(typeof(Widgets), nameof(Widgets.HorizontalSlider),
+            [
+                typeof(Rect), typeof(float), typeof(float), typeof(float), typeof(bool), typeof(string), typeof(string),
+                typeof(string), typeof(float),
+            ]),
+            postfix: new HarmonyMethod(typeof(Actions), nameof(UseNumberedSlider)));
         GuiHarmony.Patch(AccessTools.Method(typeof(Listing_Standard), nameof(Listing_Standard.SliderLabeled)),
             postfix: new HarmonyMethod(typeof(Actions), nameof(UseSlider)));
         controlsHooked = true;
@@ -148,6 +156,16 @@ public static partial class Actions
     {
         controlWindowDrawing = ReferenceEquals(__instance, controlWindow);
         controlUsedThisDraw = false;
+        slidersDrawn = 0;
+    }
+
+    private static void UseNumberedSlider(ref float __result)
+    {
+        if (controlWindowDrawing)
+        {
+            slidersDrawn++;
+            UseSlider($"slider {slidersDrawn}", ref __result);
+        }
     }
 
     private static void UseCheckbox(string label, ref bool checkOn)
