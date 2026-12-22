@@ -153,7 +153,7 @@ internal sealed class ModSettingsSuite : CompatSuite
                 () => AtJoinAsync(TradingSpot, VisitorsAsync)),
             new("SET09a", "Cook Spoiling First's home-zone limit, off for the client at start, is the host's after "
                 + "config sync: the cook's pick agrees",
-                () => AtJoinAsync(CookSpoilingFirst, () => CookPickAsync("a", false))),
+                () => AtJoinAsync(CookSpoilingFirst, () => CookPickAsync("a", false, farAllowed: false))),
             new("SET10a", "Common Sense's separate meals, off for the client at start, is the host's after config "
                 + "sync: the meals stack alike",
                 () => AtJoinAsync(CommonSense, () => MealsAsync("a", false)))
@@ -190,8 +190,12 @@ internal sealed class ModSettingsSuite : CompatSuite
             new("SET07d", "Client turns off Trading Spot's work to place mid-game; the host's deconstruction of a spot "
                 + "and its new spot are done at once on both peers",
                 () => MidGameAsync(SpotWithoutWorkAsync)),
-            new("SET09b", "Client turns off Cook Spoiling First's home-zone limit mid-game; the cook's pick agrees",
-                () => MidGameAsync(() => CookPickAsync("b", true))),
+            new("SET09b", "Client turns off Cook Spoiling First's home-zone limit mid-game; on both peers the cook takes "
+                + "the food that rots sooner outside the home area",
+                () => MidGameAsync(() => CookPickAsync("b", true, farAllowed: true))),
+            new("SET09c", "Client rejoins after the change to Cook Spoiling First; a new cook still takes the food outside "
+                + "the home area on both peers",
+                () => MidGameAsync(CookPickAfterRejoinAsync)),
             new("SET10b", "Client turns off Common Sense's separate meals mid-game; a meal put down on an insect-meat "
                 + "meal stacks alike",
                 () => MidGameAsync(() => MealsAsync("b", true)))
@@ -818,10 +822,33 @@ internal sealed class ModSettingsSuite : CompatSuite
 
     }
 
+    private async Task<JsonObject> CookLimitOffAsync()
+    {
+        var used = await UseSettingsAsync(client, CookSpoilingFirst,
+            [("Restrict ingredient search to home zone", false)]);
+        await WaitSettingAsync(CookSpoilingFirst, "restrictToHomeZone", "False");
+        return used;
+    }
+
+    // SET09c: SET09b's change is in the game the client loads as it joins again.
+    private async Task<JsonNode> CookPickAfterRejoinAsync()
+    {
+        // On its own too, whatever became of SET09b.
+        await host.InvokeAsync("pause", ct);
+        var used = await CookLimitOffAsync();
+        MatchClientConfigsToHost();
+        var join = await WarmJoinAsync();
+        await WaitSettingAsync(CookSpoilingFirst, "restrictToHomeZone", "False");
+        return new JsonObject
+        {
+            ["set"] = used, ["join"] = join, ["check"] = await CookPickAsync("c", false, farAllowed: true),
+        };
+    }
+
     // SET09: a cook's bill takes potatoes. Fresh ones lie near the stove in the home area, ones that rot sooner lie
     // further away outside it: Cook Spoiling First picks those only without its home-zone limit. The pick is each
     // peer's own logged ingredient search (the test mod's bill_search event), not the cook's job once the game pauses.
-    private async Task<JsonNode> CookPickAsync(string part, bool midGame)
+    private async Task<JsonNode> CookPickAsync(string part, bool midGame, bool farAllowed)
     {
         var stove = $"set09{part} stove";
         var cook = $"set09{part} cook";
@@ -836,7 +863,9 @@ internal sealed class ModSettingsSuite : CompatSuite
             await SetOnBothAsync(CommonSense, "prefer_spoiling_ingredients", false, preferSpoiling);
             await host.RequestAsync("destroy", "destroyed", new JsonObject
             {
-                ["names"] = new JsonArray(), ["if_present"] = true, ["defs"] = new JsonArray("RawPotatoes"),
+                // An earlier case's cook, whose stove still has its bill, would take this one's potatoes.
+                ["names"] = new JsonArray("set09a stove", "set09b stove"), ["if_present"] = true,
+                ["defs"] = new JsonArray("RawPotatoes"),
             }, ct);
             // A stove spawned while paused gets power once the game runs; unpowered, it offers its cook no job.
             await SpawnPowered((stove, "ElectricStove"));
@@ -844,6 +873,11 @@ internal sealed class ModSettingsSuite : CompatSuite
             await WaitPeersAsync(null, [(stove, "PowerComp.PowerOn")],
                 r => ReadValue(r, stove, "PowerComp.PowerOn") == "True", 60);
             await host.InvokeAsync("pause", ct);
+            // While the game ran, a pawn may have put potatoes of its own on the map, which the cook could take.
+            await host.RequestAsync("destroy", "destroyed", new JsonObject
+            {
+                ["names"] = new JsonArray(), ["defs"] = new JsonArray("RawPotatoes"),
+            }, ct);
             await host.RequestAsync("colonist", "spawned", new JsonObject
             {
                 ["name"] = cook, ["near"] = stove, ["work"] = new JsonArray("Cooking"), ["only"] = true, ["joy"] = 1,
@@ -851,7 +885,7 @@ internal sealed class ModSettingsSuite : CompatSuite
             await SpawnRottingAsync(near, stove, 2, 0f);
             await SpawnRottingAsync(far, stove, 10, 0.5f);
             await host.RequestAsync("home", "home_set", new JsonObject { ["at"] = far, ["home"] = false }, ct);
-            var set = midGame ? await SetSetting(client, CookSpoilingFirst, "restrictToHomeZone", false) : null;
+            var set = midGame ? await CookLimitOffAsync() : null;
             var home = (await WaitPeersAsync(new JsonObject { ["home"] = new JsonArray(near, far) }, []))[0];
             // The bill comes last, so the cook's first search is one the case watches.
             var step = await BillSearchCheckpointAsync();
@@ -862,7 +896,7 @@ internal sealed class ModSettingsSuite : CompatSuite
             var searches = await NextBillSearchAsync(step, cook, WorkSeconds);
             var evidence = new JsonObject
             {
-                ["set"] = set?.DeepClone(), ["home"] = home["state"]?["home"]?.DeepClone(),
+                ["set"] = set, ["home"] = home["state"]?["home"]?.DeepClone(),
                 ["searches"] = Arr(searches),
             };
             var (onHost, onClient) = (BillSearches.Pick(searches[0]), BillSearches.Pick(searches[1]));
@@ -873,10 +907,12 @@ internal sealed class ModSettingsSuite : CompatSuite
                     evidence);
             }
 
-            if (onHost != near)
+            var expected = farAllowed ? far : near;
+            if (onHost != expected)
             {
-                throw new CaseFailure($"Both peers' cooks {BillSearches.Describe(searches[0])}, not {near}, "
-                    + "the only potatoes the host's home-zone limit allows", evidence);
+                throw new CaseFailure($"Both peers' cooks {BillSearches.Describe(searches[0])}, not {expected}, "
+                    + (farAllowed ? "which rot sooner and no home-zone limit rules out"
+                        : "the only potatoes the host's home-zone limit allows"), evidence);
             }
 
             return evidence;
