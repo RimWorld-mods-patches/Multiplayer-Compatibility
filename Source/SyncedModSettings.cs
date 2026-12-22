@@ -673,14 +673,16 @@ internal sealed class SyncedModSettings
         public abstract bool TryParse(string text, out object value);
     }
 
-    /// <summary>A setting of type bool, int or float.</summary>
+    /// <summary>A setting of type bool, int or float, or of an enum type over int, read as an int.</summary>
     /// <param name="name">Its name in saves and commands.</param>
     /// <param name="field">The field.</param>
     /// <param name="same">
     /// Whether two values are the same to the settings window, if that is not when they are equal: a window that rounds
     /// a value each time it draws has not changed it.
     /// </param>
-    internal sealed class Setting<T>(string name, AccessTools.FieldRef<T> field, Func<T, T, bool> same = null)
+    /// <param name="valid">Whether the mod takes a value from a save or a command, if it does not take them all.</param>
+    internal sealed class Setting<T>(string name, AccessTools.FieldRef<T> field, Func<T, T, bool> same = null,
+        Func<T, bool> valid = null)
         : Setting(name) where T : struct, IConvertible
     {
         private readonly Func<T, T, bool> _same = same ?? EqualityComparer<T>.Default.Equals;
@@ -723,6 +725,11 @@ internal sealed class SyncedModSettings
                 && float.IsFinite(real))
             {
                 value = real;
+            }
+
+            if (value != null && valid != null && !valid((T)value))
+            {
+                value = null;
             }
 
             return value != null;
