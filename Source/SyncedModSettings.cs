@@ -15,7 +15,8 @@ namespace Multiplayer.Compat;
 /// Makes some of a mod's settings part of a multiplayer game rather than of each player's settings file. The values are
 /// saved with the game, each colony has its own, and a change in the mod's settings window is a synced command. The mod's
 /// own code is left alone: its settings fields follow Multiplayer's faction switches, so they always hold the values of
-/// the colony being simulated. Players get their own values back when they leave.
+/// the colony being simulated. Players get their own values back when they leave. Settings of the world rather than of
+/// a colony are shared: the game has one set of values, which only the host changes.
 /// </summary>
 internal sealed class SyncedModSettings
 {
@@ -23,6 +24,9 @@ internal sealed class SyncedModSettings
     private const int SaveVersion = 1;
     private const string DefaultOwner = "default";
     private const char KeySeparator = '|';
+
+    // The key of the changes to shared settings, which follow no colony.
+    private const int SharedEdits = -1;
 
     private static readonly List<SyncedModSettings> Mods = [];
 
@@ -39,8 +43,13 @@ internal sealed class SyncedModSettings
     private readonly string _modId;
     private readonly Type _modType;
     private readonly Setting[] _settings;
+
+    // What the settings window reads and writes: the same settings, or those of a copy made for the window.
+    private readonly Setting[] _windowSettings;
+    private readonly bool _shared;
     private readonly Action<Mod> _fieldsChanged;
     private readonly Action _installedChanged;
+    private readonly Action _sharedChanged;
 
     // What the fields held before the game's values replaced them: this player's own settings.
     private object[] _personal;
@@ -57,14 +66,20 @@ internal sealed class SyncedModSettings
     private readonly Dictionary<int, Edit[]> _edits = [];
     private readonly object[] _shown;
 
-    private SyncedModSettings(string modId, Type modType, Setting[] settings, Action<Mod> fieldsChanged,
-        Action installedChanged)
+    // Whether this player changed shared settings without being allowed to, and was not told yet.
+    private bool _refused;
+
+    private SyncedModSettings(string modId, Type modType, Setting[] settings, Setting[] windowSettings, bool shared,
+        Action<Mod> fieldsChanged, Action installedChanged, Action sharedChanged)
     {
         _modId = modId;
         _modType = modType;
         _settings = settings;
+        _windowSettings = windowSettings ?? settings;
+        _shared = shared;
         _fieldsChanged = fieldsChanged;
         _installedChanged = installedChanged;
+        _sharedChanged = sharedChanged;
         _shown = new object[settings.Length];
     }
 
@@ -88,13 +103,45 @@ internal sealed class SyncedModSettings
     public static SyncedModSettings Register(ModContentPack content, Type modType, Setting[] settings,
         Action<Mod> fieldsChanged = null, Action installedChanged = null)
     {
+        return Register(content, modType, settings, null, false, fieldsChanged, installedChanged, null);
+    }
+
+    /// <summary>
+    /// Takes over the given settings of a mod for the whole game: it has one set of values, which only the host
+    /// changes. Anyone else who tries is told so, and sees the game's values again. The other settings the mod saves
+    /// stay each player's own, but a change to them is not written during a multiplayer game either.
+    /// </summary>
+    /// <param name="content">The mod.</param>
+    /// <param name="modType">Its Mod class, whose settings window changes the settings.</param>
+    /// <param name="settings">The settings, as the game reads them. The window must not write these.</param>
+    /// <param name="windowSettings">
+    /// The same settings in the same order, in a copy that the window draws while <see cref="OwnsWindow"/>.
+    /// </param>
+    /// <param name="installedChanged">
+    /// Brings what the game derives from the settings up to date, after the game's values replaced others or on leaving
+    /// the game. It must not change anything that depends on when it runs, as it does not run on every peer at once.
+    /// </param>
+    /// <param name="changed">
+    /// Runs after that when the host's change takes effect, in its command, so on every peer in the same tick.
+    /// </param>
+    /// <returns>The mod's settings.</returns>
+    public static SyncedModSettings RegisterShared(ModContentPack content, Type modType, Setting[] settings,
+        Setting[] windowSettings, Action installedChanged, Action changed)
+    {
+        return Register(content, modType, settings, windowSettings, true, null, installedChanged, changed);
+    }
+
+    private static SyncedModSettings Register(ModContentPack content, Type modType, Setting[] settings,
+        Setting[] windowSettings, bool shared, Action<Mod> fieldsChanged, Action installedChanged, Action sharedChanged)
+    {
         if (Mods.Count == 0)
         {
             PatchMultiplayer();
         }
 
         var id = content.ModMetaData.PackageIdNonUnique.ToLowerInvariant();
-        var mod = new SyncedModSettings(id, modType, settings, fieldsChanged, installedChanged);
+        var mod = new SyncedModSettings(id, modType, settings, windowSettings, shared, fieldsChanged, installedChanged,
+            sharedChanged);
         Mods.Add(mod);
         MpCompat.harmony.Patch(AccessTools.DeclaredMethod(modType, nameof(Mod.DoSettingsWindowContents)),
             prefix: new HarmonyMethod(typeof(SyncedModSettings), nameof(PreDraw)),
@@ -104,6 +151,21 @@ internal sealed class SyncedModSettings
 
     /// <summary>Whether a multiplayer game with values for the mod is running, so that its fields hold a colony's.</summary>
     public bool IsActive => _default != null;
+
+    /// <summary>
+    /// The multiplayer game being played, for telling it from another one; null outside multiplayer. Reloading the game
+    /// makes it another one.
+    /// </summary>
+    public static object Session => _worldComp;
+
+    /// <summary>
+    /// Whether the settings window must draw its copy of shared settings: in every multiplayer game, one without values
+    /// included, where nobody may change them.
+    /// </summary>
+    public bool OwnsWindow => _shared && _worldComp != null;
+
+    /// <summary>Whether this player may change the shared settings.</summary>
+    public bool CanChangeShared => _default != null && MP.IsHosting;
 
     /// <summary>
     /// A colony's value for the setting at the index it was registered at, whichever colony is active; the host's
@@ -136,6 +198,7 @@ internal sealed class SyncedModSettings
             prefix: new HarmonyMethod(typeof(SyncedModSettings), nameof(PreWriteModSettings)));
 
         MP.RegisterSyncMethod(typeof(SyncedModSettings), nameof(ChangeSettings));
+        MP.RegisterSyncMethod(typeof(SyncedModSettings), nameof(ChangeSharedSettings)).SetHostOnly();
     }
 
     private static void Patch(string type, string method, string postfix)
@@ -191,7 +254,8 @@ internal sealed class SyncedModSettings
         }
     }
 
-    // A colony with no record of its own, such as one created later, has the default.
+    // A colony with no record of its own, such as one created later, has the default. So has every one for shared
+    // settings, which keep no colony's record.
     private object[] RecordOf(int colony)
     {
         return _colonies.TryGetValue(colony, out var record) ? record : _default;
@@ -307,7 +371,17 @@ internal sealed class SyncedModSettings
             mod.RestorePersonal(mod._personal);
             // A replay gets the missing values if it is hosted. A player who joins cannot: their own settings may
             // differ from the other players'.
-            if (!(bool)_isReplay(null))
+            if ((bool)_isReplay(null))
+            {
+                continue;
+            }
+
+            if (mod._shared)
+            {
+                Log.Error($"MPCompat :: The game has no settings for {mod._modId}, and no host to give it theirs: "
+                    + "every player keeps their own, which nobody can change here, and different ones desync");
+            }
+            else
             {
                 Log.Warning($"MPCompat :: The game has no settings for {mod._modId}: every player uses their own, "
                     + "and different ones desync");
@@ -366,7 +440,7 @@ internal sealed class SyncedModSettings
     private void ReadSaved(object[] fallback)
     {
         _default = ReadRecord(DefaultOwner, fallback);
-        if (_default == null)
+        if (_default == null || _shared)
         {
             return;
         }
@@ -424,6 +498,7 @@ internal sealed class SyncedModSettings
             mod._colonies.Clear();
             mod._installed = null;
             mod._edits.Clear();
+            mod._refused = false;
             if (personal != null)
             {
                 mod.RestorePersonal(personal);
@@ -445,7 +520,7 @@ internal sealed class SyncedModSettings
         var mod = ModOf(settings?.Mod);
         if (mod?._default == null)
         {
-            return true;
+            return mod?.OwnsWindow != true;
         }
 
         mod.SendEdits(Find.FactionManager.OfPlayer);
@@ -461,26 +536,27 @@ internal sealed class SyncedModSettings
 
     #region Settings window
 
-    // The window shows, and changes, this player's colony's values with the changes they made that have not taken
-    // effect yet.
+    // The window shows, and changes, this player's colony's values, or the game's shared ones, with the changes they
+    // made that have not taken effect yet. Shared settings the game has no values for are shown as they are.
     private static void PreDraw(Mod __instance, out SyncedModSettings __state)
     {
         var mod = ModOf(__instance);
-        __state = mod?._default == null || mod._installed == null ? null : mod;
+        __state = mod?._installed != null || mod?.OwnsWindow == true ? mod : null;
         if (__state == null)
         {
             return;
         }
 
-        var colony = Find.FactionManager.OfPlayer.loadID;
-        var record = mod.RecordOf(colony);
-        mod._edits.TryGetValue(colony, out var edits);
+        var faction = Find.FactionManager.OfPlayer;
+        var record = mod._default == null ? null : mod.RecordOf(faction.loadID);
+        mod._edits.TryGetValue(mod.EditsKey(faction), out var edits);
         for (var i = 0; i < mod._settings.Length; i++)
         {
-            mod._shown[i] = edits == null ? record[i] : edits[i].Shown(record[i]);
+            var current = record == null ? mod._settings[i].Read() : record[i];
+            mod._shown[i] = edits == null ? current : edits[i].Shown(current);
+            mod._windowSettings[i].Write(mod._shown[i]);
         }
 
-        mod.WriteFields(mod._shown);
         mod._fieldsChanged?.Invoke(__instance);
     }
 
@@ -503,16 +579,74 @@ internal sealed class SyncedModSettings
         }
         finally
         {
-            // Always, as the window wrote the fields without Install knowing.
-            __state.WriteFields(__state._installed);
-            __state._fieldsChanged?.Invoke(__instance);
+            // Always, as the window wrote the fields without Install knowing. Nothing else reads a window's own copy.
+            if (!__state._shared)
+            {
+                __state.WriteFields(__state._installed);
+                __state._fieldsChanged?.Invoke(__instance);
+            }
         }
 
         // A slider's drag is one change, sent when it ends.
         if (__exception == null && !IsMouseHeld())
         {
             __state.SendEdits(faction);
+            __state.TellRefused();
         }
+    }
+
+    private int EditsKey(Faction faction)
+    {
+        return _shared ? SharedEdits : faction.loadID;
+    }
+
+    private void TellRefused()
+    {
+        if (_refused)
+        {
+            _refused = false;
+            Messages.Message(RefusalText(), MessageTypeDefOf.RejectInput, false);
+        }
+    }
+
+    /// <summary>Why this player cannot change the shared settings.</summary>
+    public string RefusalText()
+    {
+        return (_default == null ? "MpCompatSharedSettingsMissing" : "MpCompatSharedSettingsHostOnly")
+            .Translate(LoadedModManager.GetMod(_modType).SettingsCategory());
+    }
+
+    /// <summary>
+    /// The host's change of every shared setting at once, sent now. It replaces the changes that have not been sent,
+    /// and comes after those that have.
+    /// </summary>
+    /// <param name="values">The new values, in the order the settings were registered in.</param>
+    public void ReplaceShared(object[] values)
+    {
+        if (!_shared || !CanChangeShared)
+        {
+            return;
+        }
+
+        var edits = EditsOf(SharedEdits);
+        for (var i = 0; i < edits.Length; i++)
+        {
+            edits[i].Draft = values[i];
+            edits[i].HasDraft = true;
+        }
+
+        SendEdits(Find.FactionManager.OfPlayer);
+    }
+
+    private Edit[] EditsOf(int key)
+    {
+        if (!_edits.TryGetValue(key, out var edits))
+        {
+            edits = _settings.Select(_ => new Edit()).ToArray();
+            _edits[key] = edits;
+        }
+
+        return edits;
     }
 
     private static bool IsMouseHeld()
@@ -522,8 +656,14 @@ internal sealed class SyncedModSettings
 
     private void ReadEdits(Faction faction)
     {
+        if (_shared && !CanChangeShared)
+        {
+            _refused |= Enumerable.Range(0, _settings.Length).Any(i => !_windowSettings[i].Holds(_shown[i]));
+            return;
+        }
+
         // A spectator has no colony whose settings to change.
-        if (faction == _spectatorFaction(_worldComp))
+        if (!_shared && faction == _spectatorFaction(_worldComp))
         {
             return;
         }
@@ -531,17 +671,13 @@ internal sealed class SyncedModSettings
         var record = RecordOf(faction.loadID);
         for (var i = 0; i < _settings.Length; i++)
         {
-            var setting = _settings[i];
+            var setting = _windowSettings[i];
             if (setting.Holds(_shown[i]))
             {
                 continue;
             }
 
-            if (!_edits.TryGetValue(faction.loadID, out var edits))
-            {
-                edits = _settings.Select(_ => new Edit()).ToArray();
-                _edits[faction.loadID] = edits;
-            }
+            var edits = EditsOf(EditsKey(faction));
 
             // Back at what the game has, or will have once the last change sent lands: nothing is left to send.
             var edit = edits[i];
@@ -552,7 +688,7 @@ internal sealed class SyncedModSettings
 
     private void SendEdits(Faction faction)
     {
-        if (!MP.InInterface || !_edits.TryGetValue(faction.loadID, out var edits) || !edits.Any(e => e.HasDraft))
+        if (!MP.InInterface || !_edits.TryGetValue(EditsKey(faction), out var edits) || !edits.Any(e => e.HasDraft))
         {
             return;
         }
@@ -573,7 +709,14 @@ internal sealed class SyncedModSettings
             }
         }
 
-        ChangeSettings(_modId, names.ToArray(), values.ToArray(), token);
+        if (_shared)
+        {
+            ChangeSharedSettings(_modId, names.ToArray(), values.ToArray(), token);
+        }
+        else
+        {
+            ChangeSettings(_modId, names.ToArray(), values.ToArray(), token);
+        }
     }
 
     // The synced command. It changes the settings of the colony whose player sent it, which Multiplayer makes the
@@ -587,16 +730,9 @@ internal sealed class SyncedModSettings
             return;
         }
 
-        if (mod._edits.TryGetValue(faction.loadID, out var edits))
-        {
-            foreach (var edit in edits)
-            {
-                edit.Landed(token);
-            }
-        }
-
-        if (faction == _spectatorFaction(_worldComp) || !mod.TryChange(mod.RecordOf(faction.loadID), names, values,
-                out var record))
+        mod.EditsLanded(mod.EditsKey(faction), token);
+        if (mod._shared || faction == _spectatorFaction(_worldComp)
+            || !mod.TryChange(mod.RecordOf(faction.loadID), names, values, out var record))
         {
             Log.Warning($"MPCompat :: Refused a change to the settings of {modId}");
             return;
@@ -605,6 +741,38 @@ internal sealed class SyncedModSettings
         mod._colonies[faction.loadID] = record;
         // The active colony is not always switched for the command, so nothing else may put the new values in place.
         Install(faction);
+    }
+
+    // The synced command for shared settings, which the server takes from the host only.
+    private static void ChangeSharedSettings(string modId, string[] names, string[] values, string token)
+    {
+        var mod = Mods.FirstOrDefault(m => m._modId == modId);
+        if (mod?._default == null)
+        {
+            return;
+        }
+
+        mod.EditsLanded(SharedEdits, token);
+        if (!mod._shared || !mod.TryChange(mod._default, names, values, out var record))
+        {
+            Log.Warning($"MPCompat :: Refused a change to the shared settings of {modId}");
+            return;
+        }
+
+        mod._default = record;
+        Install(Find.FactionManager.OfPlayer);
+        mod._sharedChanged?.Invoke();
+    }
+
+    private void EditsLanded(int key, string token)
+    {
+        if (_edits.TryGetValue(key, out var edits))
+        {
+            foreach (var edit in edits)
+            {
+                edit.Landed(token);
+            }
+        }
     }
 
     // A changed copy of the record; false, changing nothing, if any part of the change is not valid.
@@ -748,6 +916,57 @@ internal sealed class SyncedModSettings
             }
 
             return value != null;
+        }
+    }
+
+    /// <summary>A setting that is a list of names whose order does not matter, read as a list of its own.</summary>
+    /// <param name="name">Its name in saves and commands.</param>
+    /// <param name="field">The field. It gets a new list each time, as others may be reading the one it has.</param>
+    internal sealed class ListSetting(string name, AccessTools.FieldRef<List<string>> field) : Setting(name)
+    {
+        public override object Read()
+        {
+            return new List<string>(field());
+        }
+
+        public override void Write(object value)
+        {
+            field() = new List<string>((List<string>)value);
+        }
+
+        public override bool Holds(object value)
+        {
+            return new HashSet<string>(field()).SetEquals((List<string>)value);
+        }
+
+        // The number of names comes first, so that no list is an empty text, which a save may read back as none.
+        public override string ToText(object value)
+        {
+            var names = ((List<string>)value).Distinct().OrderBy(n => n, StringComparer.Ordinal).ToList();
+            return names.Count.ToString(CultureInfo.InvariantCulture) + ":"
+                + string.Join(",", names.Select(Uri.EscapeDataString));
+        }
+
+        public override bool TryParse(string text, out object value)
+        {
+            value = null;
+            var start = text?.IndexOf(':') ?? -1;
+            if (start < 0 || !int.TryParse(text.Substring(0, start), NumberStyles.None, CultureInfo.InvariantCulture,
+                    out var count))
+            {
+                return false;
+            }
+
+            var names = count == 0 && start == text.Length - 1
+                ? []
+                : text.Substring(start + 1).Split(',').Select(Uri.UnescapeDataString).ToList();
+            if (names.Count != count)
+            {
+                return false;
+            }
+
+            value = names;
+            return true;
         }
     }
 }
