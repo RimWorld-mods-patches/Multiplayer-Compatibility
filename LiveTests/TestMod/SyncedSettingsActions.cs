@@ -29,6 +29,7 @@ public static partial class Actions
     private static readonly List<object> ControlsUsed = [];
     private static Dialog_ModSettings controlWindow;
     private static bool controlsHooked, controlUsedThisDraw, controlWindowDrawing;
+    private static JsonElement? controlCloseState;
     private static int controlDrawsLeft, controlIdleDraws, controlDraws;
 
     private static void RegisterSyncedSettings()
@@ -95,8 +96,9 @@ public static partial class Actions
     /// <summary>
     /// Opens the settings window of "mod" (a package ID) on this peer, uses its controls and closes it. "steps" lists
     /// what to do, one step in each draw: "control" is the start of a control's label, and "value" what it gives the
-    /// window, a bool for a checkbox and a number for a slider. "idle" is how many more times the window then draws
-    /// untouched, and with "hold" the mouse button counts as held until the window closes, as in a slider's drag. For
+    /// window, a bool for a checkbox, a number for a slider and true for a radio button. "idle" is how many more times the window then draws
+    /// untouched, and with "hold" the mouse button counts as held until the window closes, as in a slider's drag. "state"
+    /// is a state request, answered as "at_close" right after the window closed, before any command it sent can run. For
     /// example {"mod": "author.mymod", "steps": [{"control": "Fast mode", "value": true}], "idle": 5}.
     /// </summary>
     [DebugAction(Category, "Live: use settings", allowedGameStates = AllowedGameStates.Playing)]
@@ -113,6 +115,7 @@ public static partial class Actions
             ControlSteps.Enqueue((Str(step, "control"), step.GetProperty("value")));
         }
 
+        controlCloseState = request.TryGetProperty("state", out var state) ? state : null;
         controlIdleDraws = request.TryGetProperty("idle", out var idle) ? idle.GetInt32() : 0;
         controlDrawsLeft = ControlDraws;
         controlDraws = 0;
@@ -134,6 +137,8 @@ public static partial class Actions
             postfix: new HarmonyMethod(typeof(Actions), nameof(ControlWindowDrawn)));
         GuiHarmony.Patch(AccessTools.Method(typeof(Widgets), nameof(Widgets.CheckboxLabeled)),
             postfix: new HarmonyMethod(typeof(Actions), nameof(UseCheckbox)));
+        GuiHarmony.Patch(AccessTools.Method(typeof(Widgets), nameof(Widgets.RadioButtonLabeled)),
+            postfix: new HarmonyMethod(typeof(Actions), nameof(UseRadioButton)));
         GuiHarmony.Patch(AccessTools.Method(typeof(Listing_Standard), nameof(Listing_Standard.SliderLabeled)),
             postfix: new HarmonyMethod(typeof(Actions), nameof(UseSlider)));
         controlsHooked = true;
@@ -151,6 +156,15 @@ public static partial class Actions
         {
             ControlsUsed.Add(new { control = label, before = checkOn, after = value.GetBoolean() });
             checkOn = value.GetBoolean();
+        }
+    }
+
+    private static void UseRadioButton(string __1, bool __2, ref bool __result)
+    {
+        if (TakeStep(__1, out var value))
+        {
+            ControlsUsed.Add(new { control = __1, before = __2, after = value.GetBoolean() });
+            __result = value.GetBoolean();
         }
     }
 
@@ -212,31 +226,41 @@ public static partial class Actions
         controlWindow = null;
         window.Close(doCloseSound: false);
         mouseHeld = false;
-        Emit("settings_used", new { used = ControlsUsed.ToArray(), draws = controlDraws, missing });
+        Emit("settings_used", new
+        {
+            used = ControlsUsed.ToArray(), draws = controlDraws, missing,
+            at_close = controlCloseState is { } state ? StateOf(state) : null,
+        });
     }
 
     /// <summary>
     /// On every peer, gives a second colony of its own values for the settings compat keeps for "mod", "values" by
-    /// setting name, and switches from this colony to the other and back the ways Multiplayer does, nested. Reports the
-    /// values of the static fields of "settings" (a type) in each colony, and what a switch costs.
+    /// setting name, and switches from this colony to the other and back the ways Multiplayer does, nested. Reports in
+    /// each colony the values of the static fields of "settings" (a type), or of the def fields "defs", which the mod
+    /// derives from the settings, and what a switch costs. A def field is "RecipeDef/Make_Stew.workAmount"; a number in
+    /// the path is an index in a list.
     /// </summary>
     [DebugAction(Category, "Live: settings colonies", allowedGameStates = AllowedGameStates.PlayingOnMap)]
     public static void SettingsColoniesRequest()
     {
         var request = Request();
         var values = request.GetProperty("values").EnumerateObject().ToList();
-        SettingsColonies(Str(request, "mod"), Str(request, "settings"), values.Select(v => v.Name).ToArray(),
+        var defs = request.TryGetProperty("defs", out var list)
+            ? list.EnumerateArray().Select(d => d.GetString()).ToArray()
+            : new string[0];
+        SettingsColonies(Str(request, "mod"), Str(request, "settings"), defs, values.Select(v => v.Name).ToArray(),
             values.Select(v => v.Value.GetString()).ToArray());
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void SettingsColonies(string mod, string settings, string[] names, string[] values)
+    public static void SettingsColonies(string mod, string settings, string[] defs, string[] names, string[] values)
     {
         RequireSynchronized("Both peers must give the colony its settings");
-        var type = AccessTools.TypeByName(settings);
-        Require(type != null, $"No type {settings}; is its mod loaded?");
-        var fields = names.Select(n => AccessTools.DeclaredField(type, n)).ToArray();
-        string Read() => string.Join(", ", fields.Select(f => $"{f.Name}={f.GetValue(null)}"));
+        var type = settings == null ? null : AccessTools.TypeByName(settings);
+        Require(settings == null || type != null, $"No type {settings}; is its mod loaded?");
+        var fields = type == null ? [] : names.Select(n => AccessTools.DeclaredField(type, n)).ToArray();
+        string Read() => string.Join(", ", fields.Select(f => $"{f.Name}={f.GetValue(null)}")
+            .Concat(defs.Select(d => $"{d.Substring(d.IndexOf('/') + 1)}={ReadDefField(d)}")));
 
         var own = Find.FactionManager.OfPlayer;
         var other = new Faction { loadID = OtherColony, def = own.def };
@@ -280,6 +304,24 @@ public static partial class Actions
             reads, rounds, different_ns = different, different_bytes = allocated, same_ns = same,
             same_bytes = sameAllocated,
         });
+    }
+
+    // "RecipeDef/Make_Stew.workAmount": a def's type, name and field path.
+    private static string ReadDefField(string field)
+    {
+        var parts = field.Split('/', '.');
+        var type = GenTypes.GetTypeInAnyAssembly(parts[0]);
+        Require(type != null && typeof(Def).IsAssignableFrom(type), $"No def type {parts[0]}");
+        object value = GenDefDatabase.GetDefSilentFail(type, parts[1], false);
+        Require(value != null, $"No {parts[0]} {parts[1]}");
+        foreach (var part in parts.Skip(2))
+        {
+            value = int.TryParse(part, out var index)
+                ? ((System.Collections.IList)value)[index]
+                : AccessTools.Field(value.GetType(), part).GetValue(value);
+        }
+
+        return value is Def def ? def.defName : Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
     }
 
     // Nanoseconds and bytes for one forced switch to the colony and back.

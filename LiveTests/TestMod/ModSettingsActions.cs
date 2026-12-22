@@ -32,6 +32,7 @@ public static partial class Actions
         StateGroups["rooms"] = RoomsState;
         StateGroups["lords"] = LordsState;
         StateGroups["built"] = BuiltState;
+        StateGroups["experience"] = ExperienceState;
         StateGroups["def_lists"] = DefListsState;
         StateGroups["map_tiles"] = MapTilesState;
         StateGroups["home"] = HomeState;
@@ -222,6 +223,13 @@ public static partial class Actions
         }
 
         return lords;
+    }
+
+    // Each named pawn's experience in every skill, by skill def, with what its levels took.
+    private static object ExperienceState(JsonElement names)
+    {
+        return Names(names).ToDictionary(n => n, n => NamedPawn(n).skills.skills
+            .ToDictionary(s => s.def.defName, s => s.XpTotalEarned + s.xpSinceLastLevel));
     }
 
     // What stands of each building def on the maps: the finished building, its blueprint or its frame, with its cell,

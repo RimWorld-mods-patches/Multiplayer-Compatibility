@@ -124,7 +124,7 @@ internal sealed class ModSettingsSuite : CompatSuite
 
     protected override string Prefix => "SET";
 
-    protected override string[] CompatFor => [DestroyItem, TradingSpot, CookSpoilingFirst];
+    protected override string[] CompatFor => [DestroyItem, TradingSpot, CookSpoilingFirst, Stonecutting];
 
     protected override ConfigSync JoinConfigs => ConfigSync.Accept;
 
@@ -166,9 +166,15 @@ internal sealed class ModSettingsSuite : CompatSuite
             new("SET02b", "Client raises Realistic Rooms' somewhat-spacious threshold mid-game; the 5x5 bedroom's "
                 + "space stage agrees",
                 () => MidGameAsync(() => RoomStageAsync(true))),
-            new("SET03b", "Client sets Stonecutting Extended's skill to Artistic mid-game; the stone block recipe's "
-                + "skill agrees",
+            new("SET03b", "Client sets Stonecutting Extended's skill to Artistic mid-game; on both peers a pawn who cuts "
+                + "blocks learns Artistic",
                 () => MidGameAsync(StonecuttingMidGameAsync)),
+            new("SET03c", "Client rejoins after the change to Stonecutting Extended; a pawn who cuts blocks still learns "
+                + "Artistic on both peers",
+                () => MidGameAsync(StonecuttingAfterRejoinAsync)),
+            new("SET03d", "Two colonies each keep their own stonecutting work and skill as the game switches between them, "
+                + "and a skill the mod does not have is refused",
+                () => MidGameAsync(StonecuttingColoniesAsync)),
             new("SET04b", "Client takes the hands off marine armor in Full Armor mid-game; the armor's body part "
                 + "groups agree",
                 () => MidGameAsync(() => ArmorHandsAsync(true))),
@@ -372,9 +378,150 @@ internal sealed class ModSettingsSuite : CompatSuite
 
     private async Task<JsonNode> StonecuttingMidGameAsync()
     {
-        var set = await SetSetting(client, Stonecutting, "usedSkill", "Art");
-        var state = await WaitRecipeSkillAsync("Artistic");
-        return new JsonObject { ["set"] = set.DeepClone(), ["state"] = state };
+        await host.InvokeAsync("pause", ct);
+        await SetColonySettingsAsync(new JsonObject { ["usedSkill"] = "0" }, Stonecutting);
+        await WaitRecipeSkillAsync("Crafting");
+        // Its window closes with the change not sent yet, and the mod then writes its settings into the recipes: they
+        // must be the colony's, not the change.
+        var used = await UseSettingsAsync(client, Stonecutting, [("Artistic", true)], hold: true,
+            state: DefRequest("RecipeDef", GraniteBlocks, "workSkill"));
+        var atClose = (string?)used["at_close"]?["defs"]?[$"RecipeDef/{GraniteBlocks}"]?["workSkill"];
+        if (atClose != "Crafting")
+        {
+            throw new CaseFailure($"The client's recipe has the skill {atClose} before the change is made", used);
+        }
+
+        await WaitRecipeSkillAsync("Artistic");
+        return new JsonObject { ["set"] = used, ["cut"] = await CutBlocksAsync("b") };
+    }
+
+    // SET03c: SET03b's change is in the game the client loads as it joins again.
+    private async Task<JsonNode> StonecuttingAfterRejoinAsync()
+    {
+        // On its own too, whatever became of SET03b.
+        await host.InvokeAsync("pause", ct);
+        await UseSettingsAsync(client, Stonecutting, [("Artistic", true)]);
+        await WaitRecipeSkillAsync("Artistic");
+        MatchClientConfigsToHost();
+        var join = await WarmJoinAsync();
+        await WaitRecipeSkillAsync("Artistic");
+        return new JsonObject { ["join"] = join, ["cut"] = await CutBlocksAsync("c") };
+    }
+
+    // A colonist cuts one granite chunk into blocks, with the skill set to Artistic: that is what they must learn.
+    private async Task<JsonNode> CutBlocksAsync(string part)
+    {
+        var table = $"set03{part} table";
+        var cutter = $"set03{part} cutter";
+        // A tenth of the work, so the case does not wait for it.
+        await SetColonySettingsAsync(new JsonObject { ["workAmountMultiplier"] = "0.1" }, Stonecutting);
+        await WaitSettingAsync(Stonecutting, "workAmountMultiplier", "0.1");
+        await host.RequestAsync("destroy", "destroyed", new JsonObject
+        {
+            // An earlier case's cutter, whose table still has its bill, would take this one's chunk.
+            ["names"] = new JsonArray("set03b table"), ["if_present"] = true, ["defs"] = new JsonArray("ChunkGranite"),
+        }, ct);
+        await Spawn((table, "TableStonecutter"));
+        // Behind the table: an item spawned near the map's centre can land in SET02's bedroom, which has no door.
+        await host.RequestAsync("drop", "dropped", new JsonObject
+        {
+            ["name"] = $"set03{part} chunk", ["def"] = "ChunkGranite", ["near"] = table, ["dz"] = 1,
+        }, ct);
+        await host.RequestAsync("colonist", "spawned", new JsonObject
+        {
+            ["name"] = cutter, ["near"] = table, ["work"] = new JsonArray("Crafting", "Art"), ["only"] = true, ["joy"] = 1,
+        }, ct);
+        await host.RequestAsync("add bill", "bill_added", new JsonObject
+        {
+            ["on"] = table, ["recipe"] = GraniteBlocks, ["pawn"] = cutter,
+        }, ct);
+        var state = new JsonObject { ["experience"] = new JsonArray(cutter) };
+        var before = (await WaitPeersAsync(state, []))[0]["state"]!.AsObject();
+        var after = await NamingDivergenceAsync(state, async () =>
+        {
+            await RunUntilStateAsync(state,
+                r => (Experience(r, cutter, "Artistic") > Experience(before, cutter, "Artistic"))
+                    || (Experience(r, cutter, "Crafting") > Experience(before, cutter, "Crafting")), 180);
+            return await WaitPeersAsync(state, []);
+        });
+        var evidence = new JsonObject { ["before"] = before.DeepClone(), ["after"] = Arr(after) };
+        foreach (var peer in after)
+        {
+            var now = peer["state"]!.AsObject();
+            if ((Experience(now, cutter, "Artistic") <= Experience(before, cutter, "Artistic"))
+                || (Experience(now, cutter, "Crafting") > Experience(before, cutter, "Crafting")))
+            {
+                throw new CaseFailure("The pawn who cut blocks did not learn Artistic alone", evidence);
+            }
+        }
+
+        return evidence;
+    }
+
+    private static double Experience(JsonObject state, string pawn, string skill)
+    {
+        return (double)state["experience"]![pawn]![skill]!;
+    }
+
+    // SET03d.
+    private async Task<JsonNode> StonecuttingColoniesAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        await SetColonySettingsAsync(new JsonObject
+        {
+            ["usedSkill"] = "1", ["workAmountMultiplier"] = "0.5", ["bulkWorkAmountMultiplier"] = "1.5",
+            ["skillLearnFactor"] = "2",
+        }, Stonecutting);
+        await WaitSettingAsync(Stonecutting, "skillLearnFactor", "2");
+        // Refused whole: the work in the same change stays as it was too.
+        await SetColonySettingsAsync(new JsonObject { ["workAmountMultiplier"] = "1", ["usedSkill"] = "3" }, Stonecutting);
+        const string Bulk = "Make_StoneBlocksBulkGranite";
+        var switched = (JsonObject)(await host.RequestAsync("settings colonies", "settings_colonies", new JsonObject
+        {
+            ["mod"] = Stonecutting,
+            ["defs"] = new JsonArray($"RecipeDef/{GraniteBlocks}.workSkill", $"RecipeDef/{GraniteBlocks}.workAmount",
+                $"RecipeDef/{GraniteBlocks}.workSkillLearnFactor", $"RecipeDef/{Bulk}.workAmount",
+                "StatDef/StonecuttingSpeed.skillNeedFactors.0.skill"),
+            ["values"] = new JsonObject
+            {
+                ["usedSkill"] = "2", ["workAmountMultiplier"] = "1.5", ["bulkWorkAmountMultiplier"] = "0.5",
+                ["skillLearnFactor"] = "1",
+            },
+        }, ct)).DeepClone();
+        // The mod's work is 1600 times its setting, and 4800 times for a bulk recipe.
+        static string Defs(string skill, string work, string learn, string bulk) =>
+            $"{GraniteBlocks}.workSkill={skill}, {GraniteBlocks}.workAmount={work}, "
+            + $"{GraniteBlocks}.workSkillLearnFactor={learn}, {Bulk}.workAmount={bulk}, "
+            + $"StonecuttingSpeed.skillNeedFactors.0.skill={skill}";
+        var own = Defs("Artistic", "800", "2", "7200");
+        var initial = Defs("Crafting", "1600", "0.25", "3840");
+        var other = Defs("Construction", "2400", "1", "2400");
+        return await SettingsColoniesAsync(switched, own, initial, other);
+    }
+
+    // Checks what both peers read in each colony of the "settings colonies" action, and that a switch allocates nothing.
+    private async Task<JsonNode> SettingsColoniesAsync(JsonObject switched, string own, string initial, string other)
+    {
+        string[] expected =
+        [
+            "own: " + own,
+            // A colony that has changed nothing has the host's settings, not those of the colony before it.
+            "other, before its change: " + initial,
+            "other: " + other,
+            "own, nested: " + own,
+            "other again: " + other,
+            "own again: " + own,
+            "other, raw: " + other,
+            "own, after raw: " + own,
+        ];
+        var pair = await WaitState(new JsonObject { ["settings_colonies"] = new JsonArray() },
+            s => s["settings_colonies"]?.AsArray().Select(r => (string?)r).SequenceEqual(expected) == true);
+        if (((double)switched["different_bytes"]! >= 1) || ((double)switched["same_bytes"]! >= 1))
+        {
+            throw new CaseFailure("A colony switch allocates memory", switched);
+        }
+
+        return new JsonObject { ["switched"] = switched, ["state"] = Arr(pair) };
     }
 
     private async Task<JsonNode> WaitRecipeSkillAsync(string skill)
@@ -590,44 +737,32 @@ internal sealed class ModSettingsSuite : CompatSuite
                 ["instantDestruction"] = "True", ["destructionSpeed"] = "2", ["maxDestroyers"] = "7",
             },
         }, ct)).DeepClone();
-        const string Own = "instantDestruction=False, destructionSpeed=0.5, maxDestroyers=4";
-        const string Default = "instantDestruction=False, destructionSpeed=1, maxDestroyers=2";
-        const string Other = "instantDestruction=True, destructionSpeed=2, maxDestroyers=7";
-        string[] expected =
-        [
-            "own: " + Own,
-            // A colony that has changed nothing has the host's settings, not those of the colony before it.
-            "other, before its change: " + Default,
-            "other: " + Other,
-            "own, nested: " + Own,
-            "other again: " + Other,
-            "own again: " + Own,
-            "other, raw: " + Other,
-            "own, after raw: " + Own,
-        ];
-        var pair = await WaitState(new JsonObject { ["settings_colonies"] = new JsonArray() },
-            s => s["settings_colonies"]?.AsArray().Select(r => (string?)r).SequenceEqual(expected) == true);
-        if (((double)switched["different_bytes"]! >= 1) || ((double)switched["same_bytes"]! >= 1))
-        {
-            throw new CaseFailure("A colony switch allocates memory", switched);
-        }
-
-        return new JsonObject { ["switched"] = switched, ["state"] = Arr(pair) };
+        return await SettingsColoniesAsync(switched,
+            own: "instantDestruction=False, destructionSpeed=0.5, maxDestroyers=4",
+            initial: "instantDestruction=False, destructionSpeed=1, maxDestroyers=2",
+            other: "instantDestruction=True, destructionSpeed=2, maxDestroyers=7");
     }
 
     // Uses the controls of a mod's settings window on one peer, one in each draw, then closes it.
     private async Task<JsonObject> UseSettingsAsync(Peer peer, string mod, (string Control, JsonNode Value)[] steps,
-        int idle = 0, bool hold = false)
+        int idle = 0, bool hold = false, JsonObject? state = null)
     {
-        // The answer belongs to the event it came in; a case adds a copy to its evidence.
-        var used = (JsonObject)(await peer.RequestAsync("use settings", "settings_used", new JsonObject
+        var request = new JsonObject
         {
             ["mod"] = mod, ["idle"] = idle, ["hold"] = hold,
             ["steps"] = new JsonArray(steps.Select(s => (JsonNode?)new JsonObject
             {
                 ["control"] = s.Control, ["value"] = s.Value.DeepClone(),
             }).ToArray()),
-        }, ct, timeoutSeconds: 30)).DeepClone();
+        };
+        if (state != null)
+        {
+            request["state"] = state;
+        }
+
+        // The answer belongs to the event it came in; a case adds a copy to its evidence.
+        var used = (JsonObject)(await peer.RequestAsync("use settings", "settings_used", request, ct,
+            timeoutSeconds: 30)).DeepClone();
         return (string?)used["missing"] is { } missing
             ? throw new CaseFailure($"The settings window of {mod} drew no control \"{missing}\"", used)
             : used;
@@ -661,11 +796,11 @@ internal sealed class ModSettingsSuite : CompatSuite
         return (int)(await host.EventAsync("settings commands", "settings_commands", ct))["count"]!;
     }
 
-    // Gives the colony these Destroy Item settings with compat's own command, for values no control can set.
-    private Task SetColonySettingsAsync(JsonObject values)
+    // Gives the colony these settings with compat's own command, for values the case does not set in the window.
+    private Task SetColonySettingsAsync(JsonObject values, string mod = DestroyItem)
     {
         return client.RequestAsync("colony settings", "colony_settings",
-            new JsonObject { ["mod"] = DestroyItem, ["values"] = values }, ct);
+            new JsonObject { ["mod"] = mod, ["values"] = values }, ct);
     }
 
     private static int? Health(JsonObject inspected, string name)
