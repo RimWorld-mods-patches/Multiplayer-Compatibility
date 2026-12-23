@@ -5,9 +5,9 @@ namespace LiveTests.Runner;
 /// <summary>
 /// Nice Health Tab: the overview's self-tend, medical care and food rows, and the Operations tab's surgery bills, each
 /// changed from the client's health tab. The 1.6 build registered its NHTSync methods with Multiplayer; the 1.7 build
-/// dropped the API and no compat patch exists, so what goes through NHTSync, or writes a field Multiplayer only watches
-/// in vanilla's overview, changes one peer only. The mod draws its own tab instead of vanilla's overview, so the
-/// medicine row's setter is not watched either; vanilla's dropdown, food policies and bill creation and deletion are.
+/// dropped the API, so compat registers them. The mod draws its own tab instead of vanilla's overview, where Multiplayer
+/// watches the medical care, so compat watches the medicine row too. Vanilla's dropdown, food policies and bill
+/// creation and deletion were synced already.
 /// </summary>
 internal sealed class NiceHealthTabSuite : CompatSuite
 {
@@ -50,8 +50,7 @@ internal sealed class NiceHealthTabSuite : CompatSuite
 
     protected override string Prefix => "NHT";
 
-    // Compat has no Nice Health Tab patch.
-    protected override string[] CompatFor => [];
+    protected override string[] CompatFor => ["Andromeda.NiceHealthTab"];
 
     protected override bool ResyncAfterFailure => true;
 
