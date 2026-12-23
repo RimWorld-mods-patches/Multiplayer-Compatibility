@@ -22,6 +22,7 @@ internal static partial class Suites
         SimpleSidearmsSuite.Definition,
         VfeFarmingSuite.Definition,
         VfeSecuritySuite.Definition,
+        VfePowerSuite.Definition,
         LoadOnlySuite.Define("vanilla-events-expanded", "Vanilla Events Expanded; its synced choices are in letters and debug tools",
             "VEE", CompatSuite.VanillaExpanded("vanillaexpanded.vee", "Vanilla Events Expanded", "VanillaEventsExpanded"), CompatSuite.VanillaExpandedFramework),
         LoadOnlySuite.Define("vanilla-fishing-expanded", "Vanilla Fishing Expanded; its fish size menu needs a fishing zone",

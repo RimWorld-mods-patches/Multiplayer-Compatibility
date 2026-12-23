@@ -29,6 +29,7 @@ public static partial class Actions
         RegisterPatients();
         RegisterHauling();
         RegisterFarming();
+        RegisterPower();
         Sync.RegisterSyncMethod(typeof(Actions), nameof(MakeAllowedArea));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(RemoveAllowedArea));
     }
