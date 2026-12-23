@@ -33,7 +33,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         "1.7 port: https://github.com/UnlimitedHugs/RimworldHugsLib/pull/118");
 
     public static readonly ModRequirement VanillaExpandedFramework = new("oskarpotocki.vanillafactionsexpanded.core",
-        "Vanilla Expanded Framework", "https://github.com/Vanilla-Expanded/VanillaExpandedFramework");
+        "Vanilla Expanded Framework", "https://steamcommunity.com/sharedfiles/filedetails/?id=2023507013");
 
     /// <summary>A Vanilla Expanded mod, from the Vanilla-Expanded GitHub organization.</summary>
     public static ModRequirement VanillaExpanded(string packageId, string name, string repository) =>
