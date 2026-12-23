@@ -15,6 +15,7 @@ using Vehicles.Rendering;
 using Vehicles.World;
 using Verse;
 using Verse.Sound;
+using IPathPromise = CoreLib.PathFinding.IPathPromise;
 
 namespace Multiplayer.Compat
 {
@@ -36,9 +37,15 @@ namespace Multiplayer.Compat
         // VehiclesModSettings
         private static ISyncField showAllCargoItemsField;
 
-        // VehiclePawn.<>c__DisplayClass250_0
-        private static AccessTools.FieldRef<object, VehiclePawn> vehiclePawnInnerClassParentField;
-        
+        // CompFueledTravel
+        private static ISyncField targetFuelPercentField;
+
+        // FishingTracker, the captured constructor parameter
+        private static AccessTools.FieldRef<FishingTracker, VehiclePawn> fishingTrackerVehicleField;
+
+        // SmashTools.PathFinder.PathReceipt, from an assembly there is no reference for
+        private static Type pathReceiptType;
+
         // Designator_AreaRoad
         private static Designator_AreaRoad.RoadType localRoadType = Designator_AreaRoad.RoadType.Prioritize;
 
@@ -55,7 +62,79 @@ namespace Multiplayer.Compat
             // Some stuff needs it, some doesn't. Too much effort going through everything to see what
             // needs late patch and what doesn't.
             LongEventHandler.ExecuteWhenFinished(LatePatch);
+
+            // Read in the tick, in commands and in map generation, from each player's own settings. The settings that only
+            // change what a player sees stay their own.
+            var friendlyFire = AccessTools.FieldRefAccess<SectionMain, int>(nameof(SectionMain.friendlyFire));
+            SyncedModSettings.Register(mod, typeof(VehicleMod),
+            [
+                Setting("beachMultiplier", () => ref VehicleMod.settings.main.beachMultiplier),
+                Setting("riverMultiplier", () => ref VehicleMod.settings.main.riverMultiplier),
+                Setting("adjustSettlementRadius", () => ref VehicleMod.settings.main.adjustSettlementRadius),
+                Setting("adjustCoastWeight", () => ref VehicleMod.settings.main.adjustCoastWeight),
+                Setting("adjustRiverWeight", () => ref VehicleMod.settings.main.adjustRiverWeight),
+                Setting("smoothVehiclePaths", () => ref VehicleMod.settings.main.smoothVehiclePaths),
+                Setting("useHandBrakes", () => ref VehicleMod.settings.main.useHandBrakes),
+                Setting("ignoreBiomeCostOnRoads", () => ref VehicleMod.settings.main.ignoreBiomeCostOnRoads),
+                Setting("multiplePawnsPerJob", () => ref VehicleMod.settings.main.multiplePawnsPerJob),
+                Setting("overheatMechanics", () => ref VehicleMod.settings.main.overheatMechanics),
+                Setting("fishingMultiplier", () => ref VehicleMod.settings.main.fishingMultiplier),
+                Setting("fishingSkillIncrease", () => ref VehicleMod.settings.main.fishingSkillIncrease),
+                Setting("deployOnLanding", () => ref VehicleMod.settings.main.deployOnLanding),
+                Setting("delayDeployOnLanding", () => ref VehicleMod.settings.main.delayDeployOnLanding),
+                Setting("airDefenses", () => ref VehicleMod.settings.main.airDefenses),
+                Setting("meleeDamageMultiplier", () => ref VehicleMod.settings.main.meleeDamageMultiplier),
+                Setting("rangedDamageMultiplier", () => ref VehicleMod.settings.main.rangedDamageMultiplier),
+                Setting("explosiveDamageMultiplier", () => ref VehicleMod.settings.main.explosiveDamageMultiplier),
+                Setting("reduceExplosionsOnWater", () => ref VehicleMod.settings.main.reduceExplosionsOnWater),
+                Setting("runOverPawns", () => ref VehicleMod.settings.main.runOverPawns),
+                // An enum, saved as its number.
+                Setting("friendlyFire", () => ref friendlyFire(VehicleMod.settings.main)),
+                Setting("friendlyFireChance", () => ref VehicleMod.settings.main.friendlyFireChance),
+            ]);
+            MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(SectionMain), nameof(SectionMain.ResetSettings)),
+                prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreResetMainSettings)));
+            // After the prefix of SyncedModSettings, which puts the values the window shows into the fields.
+            MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(VehicleMod), nameof(VehicleMod.DoSettingsWindowContents)),
+                prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreDrawSettings)) { priority = Priority.Last });
         }
+
+        // The options that reset the settings run outside of the window's draw, the only place where SyncedModSettings looks
+        // for changes, and it would undo them on the next draw. So they wait for that draw.
+        private static bool resetMainSettings, drawingSettings;
+
+        private static bool PreResetMainSettings()
+        {
+            if (!MP.IsInMultiplayer || drawingSettings)
+                return true;
+
+            resetMainSettings = true;
+            return false;
+        }
+
+        private static void PreDrawSettings()
+        {
+            if (!resetMainSettings)
+                return;
+
+            resetMainSettings = false;
+            if (!MP.IsInMultiplayer)
+                return;
+
+            drawingSettings = true;
+            try
+            {
+                VehicleMod.settings.main.ResetSettings();
+            }
+            finally
+            {
+                drawingSettings = false;
+            }
+        }
+
+        private static SyncedModSettings.Setting<T> Setting<T>(string name, AccessTools.FieldRef<T> field)
+            where T : struct, IConvertible
+            => new(name, field);
 
         #endregion
 
@@ -123,30 +202,36 @@ namespace Multiplayer.Compat
 
                 // Vehicle pawn
 
-                // Ordinals verified from compiled DLL IL (release build):
-                // Cancel load cargo (5), fish toggle (8),
-                // force leave caravan (14), cancel forming caravan (15)
-                // DisembarkAll is a method reference (no ordinal).
-                // Load cargo (6) opens dialog, handled by LoadVehicleCargoSession.
-                // Fish isActive (7) is a getter, doesn't need syncing.
-                // Disembark all — method reference (no ordinal), sync directly
+                // Cancel load cargo (5), force leave caravan (8), cancel forming caravan (9)
+                MpCompat.RegisterLambdaDelegate(typeof(VehiclePawn), nameof(VehiclePawn.GetGizmos), 5, 8, 9);
+                // Load cargo is OpenLoadCargoDialog, handled by LoadVehicleCargoSession.
+                // Disembark all is a method reference, sync it directly
                 MP.RegisterSyncMethod(typeof(VehiclePawn), nameof(VehiclePawn.DisembarkAll));
-                // Disembark single (13) — synced via wrapper SyncedDisembarkPawn instead of lambda
-                //   or direct method (pawns inside vehicles are despawned, MP can't serialize them)
-                // Haul pawn target callback (10) — called when player selects a pawn in HaulTargeter
-                MpCompat.RegisterLambdaDelegate(typeof(VehiclePawn), nameof(VehiclePawn.GetGizmos), 5, 8, 10, 14, 15);
+                // Disembark single (7), synced through SyncedDisembarkPawn
+                // (pawns inside vehicles are despawned, MP can't serialize them)
                 MpCompat.harmony.Patch(
-                    MpMethodUtil.GetLambda(typeof(VehiclePawn), nameof(VehiclePawn.GetGizmos), lambdaOrdinal: 13),
+                    MpMethodUtil.GetLambda(typeof(VehiclePawn), nameof(VehiclePawn.GetGizmos), lambdaOrdinal: 7),
                     prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreDisembarkSinglePawn)));
                 MP.RegisterSyncMethod(typeof(VehicleFramework), nameof(SyncedDisembarkPawn));
+                // Haul pawn, called when the player selects a pawn in HaulTargeter
+                MP.RegisterSyncMethod(MpMethodUtil.GetLocalFunc(typeof(VehiclePawn), nameof(VehiclePawn.StartHaulTargeting), localFunc: "OnConfirm"));
+                // Fishing toggle
+                fishingTrackerVehicleField = AccessTools.FieldRefAccess<FishingTracker, VehiclePawn>(
+                    AccessTools.GetDeclaredFields(typeof(FishingTracker)).Single(f => f.FieldType == typeof(VehiclePawn)));
+                MP.RegisterSyncWorker<FishingTracker>(SyncFishingTracker);
+                MP.RegisterSyncMethod(typeof(FishingTracker), nameof(FishingTracker.ToggleFishing));
 
                 // Toggle drafted or (if moving) engage brakes.
                 MpCompat.RegisterLambdaMethod(typeof(VehicleIgnitionController), nameof(VehicleIgnitionController.GetGizmos), 1);
 
                 // Comps
 
-                // Target fuel level setter, used from Gizmo_RefuelableFuelTravel
-                MP.RegisterSyncMethod(typeof(CompFueledTravel), nameof(CompFueledTravel.TargetFuelPercent));
+                // Target fuel level, set by Gizmo_RefuelableFuelTravel on every draw, not only when the player drags it
+                targetFuelPercentField = MP.RegisterSyncField(typeof(CompFueledTravel), nameof(CompFueledTravel.targetFuelPercent)).SetBufferChanges();
+                MpCompat.harmony.Patch(
+                    AccessTools.DeclaredMethod(typeof(Gizmo_RefuelableFuelTravel), nameof(Gizmo_RefuelableFuelTravel.GizmoOnGUI)),
+                    prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreFuelGizmo)),
+                    finalizer: new HarmonyMethod(typeof(VehicleFramework), nameof(FinalizeFuelGizmo)));
                 // Refuel from inventory, used from Gizmo_RefuelableFuelTravel
                 MP.RegisterSyncMethod(typeof(CompFueledTravel), nameof(CompFueledTravel.Refuel), [typeof(List<Thing>)]);
                 MP.RegisterSyncMethod(typeof(CompFueledTravel), nameof(CompFueledTravel.Refuel), [typeof(float)]);
@@ -171,8 +256,8 @@ namespace Multiplayer.Compat
 
                 MP.RegisterSyncMethod(typeof(CompVehicleTurrets), nameof(CompVehicleTurrets.SetQuotaLevel));
                 // Deploy turret is now a cached field (deployToggle), no lambda to register
-                // (Dev) full reload turret — only lambda in CompGetGizmosExtra now
-                MpCompat.RegisterLambdaDelegate(typeof(CompVehicleTurrets), nameof(CompVehicleTurrets.CompGetGizmosExtra), 0).SetDebugOnly();
+                // (Dev) full reload turret. Lambda 0 only filters the seats that work the turret, on every draw.
+                MpCompat.RegisterLambdaDelegate(typeof(CompVehicleTurrets), nameof(CompVehicleTurrets.CompGetGizmosExtra), 1).SetDebugOnly();
 
 
                 // Turret syncing in separate region
@@ -196,11 +281,11 @@ namespace Multiplayer.Compat
                 // Static turrets
                 MP.RegisterSyncMethod(typeof(Command_CooldownAction), nameof(Command_CooldownAction.FireTurret));
                 MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(Command_CooldownAction), nameof(Command_CooldownAction.GizmoOnGUI)),
-                    transpiler: new HarmonyMethod(typeof(VehicleFramework), nameof(ReplaceSetTargetCall)));
+                    transpiler: new HarmonyMethod(typeof(VehicleFramework), nameof(ReplaceHaltTurretCall)));
 
                 // Targetable turrets
-                method = MpMethodUtil.GetLambda(typeof(Command_TargeterCooldownAction), nameof(Command_TargeterCooldownAction.FireTurret), lambdaOrdinal: 0);
-                MP.RegisterSyncDelegate(typeof(Command_TargeterCooldownAction), method.DeclaringType!.Name, method.Name);
+                method = AccessTools.DeclaredMethod(typeof(Command_TargeterCooldownAction), nameof(Command_TargeterCooldownAction.CommitTarget));
+                MP.RegisterSyncMethod(method);
                 MpCompat.harmony.Patch(method, prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreSetTurretTarget)));
 
                 // Called from Vehicles.TurretTargeter:BeginTargeting
@@ -244,8 +329,40 @@ namespace Multiplayer.Compat
             {
                 // Enter vehicle. Can't sync through TryTakeOrderedJob, as the method does a bit more stuff.
                 MpCompat.RegisterLambdaDelegate(typeof(VehiclePawn), nameof(VehiclePawn.GetFloatMenuOptions), 0);
-                // MultiplePawnFloatMenuOptions now uses OrderPawns method reference, no lambda to sync
-                // The boarding action is handled through the method reference directly.
+                // Several pawns board together. Synced as a whole, as each pawn's seat depends on those before it.
+                method = MpMethodUtil.GetLocalFunc(typeof(VehiclePawn), nameof(VehiclePawn.MultiplePawnFloatMenuOptions), localFunc: "OrderPawns");
+                MP.RegisterSyncDelegate(typeof(VehiclePawn), method.DeclaringType!.Name, method.Name);
+                // Drive to a cell and face a direction there, or turn on the spot. Synced as a whole, as only the job in it
+                // would sync by itself. The queue key adds the cell to those the vehicle is driving to.
+                MP.RegisterSyncWorker<Rot8>(SyncRot8);
+                MP.RegisterSyncMethod(typeof(FloatMenuOptionProvider_OrderVehicle), nameof(FloatMenuOptionProvider_OrderVehicle.PawnGotoAction))
+                    .SetContext(SyncContext.QueueOrder_Down);
+            }
+
+            #endregion
+
+            #region Load orders
+
+            {
+                // The buttons of things that can be loaded into a vehicle: load, and cancel
+                MpCompat.harmony.Patch(
+                    AccessTools.DeclaredMethod(typeof(Ext_Thing), nameof(Ext_Thing.TransferToVehicle), [typeof(IEnumerable<Thing>), typeof(VehiclePawn)]),
+                    prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreTransferToVehicle)));
+                MP.RegisterSyncMethod(typeof(VehicleFramework), nameof(SyncedTransferToVehicle));
+                MP.RegisterSyncMethod(typeof(Ext_Thing), nameof(Ext_Thing.CancelTransferToAnyVehicle));
+            }
+
+            #endregion
+
+            #region Path finding
+
+            {
+                // The path is found by a job on other threads, and the vehicle leaves on the first tick that sees it done,
+                // which would be another tick for each player.
+                pathReceiptType = AccessTools.TypeByName("SmashTools.PathFinder.PathReceipt")
+                    ?? throw new MissingMemberException("SmashTools.PathFinder.PathReceipt");
+                MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(VehiclePathFollower), nameof(VehiclePathFollower.PatherTick)),
+                    transpiler: new HarmonyMethod(typeof(VehicleFramework), nameof(ReplacePathIsCompleted)));
             }
 
             #endregion
@@ -331,10 +448,8 @@ namespace Multiplayer.Compat
                     transpiler: new HarmonyMethod(typeof(VehicleFramework), nameof(ReplaceButtonsTranspiler)));
 
                 // Catch load cargo dialog gizmo to open session dialog tied to it or create session if there's none
-                // Ordinal 6 = open Dialog_LoadCargo (verified from compiled DLL IL)
-                method = MpMethodUtil.GetLambda(typeof(VehiclePawn), nameof(VehiclePawn.GetGizmos), lambdaOrdinal: 6);
-                vehiclePawnInnerClassParentField = AccessTools.FieldRefAccess<VehiclePawn>(method.DeclaringType, "<>4__this");
-                MpCompat.harmony.Patch(method, prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreLoadCargoDialog)));
+                MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(VehiclePawn), nameof(VehiclePawn.OpenLoadCargoDialog)),
+                    prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreLoadCargoDialog)));
 
                 // Prevent the call in MP, as it'll mess with transferables if re-opening the window.
                 MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(Dialog_LoadCargo), "CalculateAndRecacheTransferables"),
@@ -389,7 +504,7 @@ namespace Multiplayer.Compat
                     nameof(AerialVehicleAbandonOrBanishHelper.TryAbandonOrBanishViaInterface),
                     MethodType.Normal,
                     typesThing,
-                    0);
+                    1);
                 MP.RegisterSyncDelegate(typeof(AerialVehicleAbandonOrBanishHelper), method.DeclaringType!.Name, method.Name);
                 // Abandon specific Pawn, replace the vanilla banish interaction with our synced one as
                 // syncing of the pawn fails here. All the other methods redirect pawn banishing here.
@@ -647,7 +762,29 @@ namespace Multiplayer.Compat
 
         #endregion
 
-        #region Fuel toggle sync
+        #region Fuel gizmo sync
+
+        private static void PreFuelGizmo(Gizmo_RefuelableFuelTravel __instance, ref bool __state)
+        {
+            if (!MP.IsInMultiplayer)
+                return;
+
+            var refuelable = fuelGizmoRefuelableField(__instance);
+            MP.WatchBegin();
+            __state = true;
+            targetFuelPercentField.Watch(refuelable);
+
+            // The gizmo keeps the target it was first drawn with and writes it back on each draw. Unless the player is
+            // dragging it, give it the current one, or it would undo what another player set.
+            if (!__instance.DraggingBar)
+                __instance.targetValuePct = refuelable.targetFuelPercent;
+        }
+
+        private static void FinalizeFuelGizmo(bool __state)
+        {
+            if (__state)
+                MP.WatchEnd();
+        }
 
         private static bool PreToggleFuelSwitch(Gizmo_RefuelableFuelTravel __instance)
         {
@@ -684,6 +821,53 @@ namespace Multiplayer.Compat
 
         #endregion
 
+        #region Load orders sync
+
+        // The things are read from the selection as they are enumerated.
+        private static bool PreTransferToVehicle(IEnumerable<Thing> things, VehiclePawn vehicle)
+        {
+            if (!MP.InInterface)
+                return true;
+
+            SyncedTransferToVehicle(things.ToList(), vehicle);
+            return false;
+        }
+
+        private static void SyncedTransferToVehicle(List<Thing> things, VehiclePawn vehicle)
+            => things.Where(t => t != null).TransferToVehicle(vehicle);
+
+        #endregion
+
+        #region Path finding sync
+
+        // Only a PathReceipt waits for its job when asked for the path.
+        private static bool IsPathReady(IPathPromise promise)
+            => (MP.IsInMultiplayer && pathReceiptType.IsInstanceOfType(promise)) || promise.IsCompleted;
+
+        private static IEnumerable<CodeInstruction> ReplacePathIsCompleted(IEnumerable<CodeInstruction> instr, MethodBase baseMethod)
+        {
+            var target = AccessTools.DeclaredPropertyGetter(typeof(IPathPromise), nameof(IPathPromise.IsCompleted));
+            var replacement = AccessTools.DeclaredMethod(typeof(VehicleFramework), nameof(IsPathReady));
+            var replaced = 0;
+
+            foreach (var ci in instr)
+            {
+                if (ci.Calls(target))
+                {
+                    ci.opcode = OpCodes.Call;
+                    ci.operand = replacement;
+                    replaced++;
+                }
+
+                yield return ci;
+            }
+
+            if (replaced != 1)
+                Log.Warning($"Replaced {replaced} path checks instead of 1 in {baseMethod.DeclaringType?.Name}:{baseMethod.Name}");
+        }
+
+        #endregion
+
         #region Disembark pawn sync
 
         private static bool PreDisembarkSinglePawn(object __instance)
@@ -691,9 +875,8 @@ namespace Multiplayer.Compat
             if (!MP.IsInMultiplayer)
                 return true;
 
-            // __instance is DisplayClass291_1 which has:
-            //   currentPawn (Pawn) and CS$<>8__locals1 (DisplayClass291_0)
-            // DisplayClass291_0 has <>4__this (VehiclePawn)
+            // __instance is a display class with currentPawn (Pawn), and the outer display class,
+            // which has <>4__this (VehiclePawn)
             var pawnField = __instance.GetType().GetField("currentPawn");
             var parentField = __instance.GetType().GetField("CS$<>8__locals1")
                            ?? __instance.GetType().GetField("CS$<>8__locals2");
@@ -857,12 +1040,12 @@ namespace Multiplayer.Compat
         // The situation is pressing the gizmo's cancel button to stop targetting att all.
         private static bool CancelTurretSetTargetSync() => shouldSyncInInterface || !MP.InInterface;
 
-        private static void SyncSetTarget(VehicleTurret turret, LocalTargetInfo target)
+        private static void SyncHaltTurret(Command_CooldownAction command)
         {
             try
             {
                 shouldSyncInInterface = true;
-                turret.SetTarget(target);
+                command.HaltTurret();
             }
             finally
             {
@@ -870,10 +1053,10 @@ namespace Multiplayer.Compat
             }
         }
 
-        private static IEnumerable<CodeInstruction> ReplaceSetTargetCall(IEnumerable<CodeInstruction> instr, MethodBase baseMethod)
+        private static IEnumerable<CodeInstruction> ReplaceHaltTurretCall(IEnumerable<CodeInstruction> instr, MethodBase baseMethod)
         {
-            var target = AccessTools.DeclaredMethod(typeof(VehicleTurret), nameof(VehicleTurret.SetTarget));
-            var replacement = AccessTools.DeclaredMethod(typeof(VehicleFramework), nameof(SyncSetTarget));
+            var target = AccessTools.DeclaredMethod(typeof(Command_CooldownAction), nameof(Command_CooldownAction.HaltTurret));
+            var replacement = AccessTools.DeclaredMethod(typeof(VehicleFramework), nameof(SyncHaltTurret));
 
             var replacedCount = 0;
 
@@ -893,7 +1076,7 @@ namespace Multiplayer.Compat
             if (replacedCount != expected)
             {
                 var name = (baseMethod.DeclaringType?.Namespace).NullOrEmpty() ? baseMethod.Name : $"{baseMethod.DeclaringType!.Name}:{baseMethod.Name}";
-                Log.Warning($"Patched incorrect number of SetTarget calls (patched {replacedCount}, expected {expected}) for method {name}");
+                Log.Warning($"Patched incorrect number of HaltTurret calls (patched {replacedCount}, expected {expected}) for method {name}");
             }
         }
 
@@ -1230,6 +1413,22 @@ namespace Multiplayer.Compat
                 fueledTravel = sync.Read<VehiclePawn>()?.CompFueledTravel;
         }
 
+        private static void SyncRot8(SyncWorker sync, ref Rot8 rot)
+        {
+            if (sync.isWriting)
+                sync.Write(rot.AsByte);
+            else
+                rot = new Rot8(sync.Read<byte>());
+        }
+
+        private static void SyncFishingTracker(SyncWorker sync, ref FishingTracker tracker)
+        {
+            if (sync.isWriting)
+                sync.Write(fishingTrackerVehicleField(tracker));
+            else
+                tracker = sync.Read<VehiclePawn>()?.fishingTracker;
+        }
+
         private static void SyncVehicleComponent(SyncWorker sync, ref VehicleComponent comp)
         {
             if (sync.isWriting)
@@ -1455,6 +1654,9 @@ namespace Multiplayer.Compat
             public static bool allowedToRecacheTransferables = false;
 
             public override Map Map => vehicle.Map;
+
+            // Multiplayer drops the session on saving and loading once its vehicle is gone.
+            public override bool IsSessionValid => vehicle != null;
 
             private VehiclePawn vehicle;
             public List<TransferableOneWay> transferables = [];
@@ -1760,14 +1962,13 @@ namespace Multiplayer.Compat
 
         #region Gizmo patches
 
-        private static bool PreLoadCargoDialog(object __instance)
+        private static bool PreLoadCargoDialog(VehiclePawn __instance)
         {
             if (!MP.IsInMultiplayer)
                 return true;
 
-            var vehicle = vehiclePawnInnerClassParentField(__instance);
-            if (!LoadVehicleCargoSession.TryOpenLoadVehicleCargoDialog(vehicle))
-                LoadVehicleCargoSession.CreateLoadVehicleCargoSession(vehicle);
+            if (!LoadVehicleCargoSession.TryOpenLoadVehicleCargoDialog(__instance))
+                LoadVehicleCargoSession.CreateLoadVehicleCargoSession(__instance);
 
             return false;
         }
@@ -2100,8 +2301,8 @@ namespace Multiplayer.Compat
         #region Designator
 
         [MpCompatPrefix(typeof(Designator_AreaRoad), nameof(Designator_AreaRoad.ProcessInput), 1)]
-        private static void StoreNewLocalRoadType(Designator_AreaRoad.RoadType ___roadType)
-            => localRoadType = ___roadType;
+        private static void StoreNewLocalRoadType(Designator_AreaRoad.RoadType ___type)
+            => localRoadType = ___type;
 
         [MpCompatPrefix(typeof(Designator_AreaRoad), nameof(Designator_AreaRoad.DesignateSingleCell))]
         [MpCompatPrefix(typeof(Designator_AreaRoad), nameof(Designator_AreaRoad.CanDesignateCell))]
