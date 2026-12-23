@@ -152,13 +152,7 @@ public static partial class Actions
         var map = Find.Maps.First();
         var center = SiteCenter(map);
         ClearSite(map, SiteAround(center));
-
-        var clock = map.AsyncTime();
-        var longitude = Find.WorldGrid.LongLatOf(map.Tile).x;
-        var dayTick = GenDate.DayTick(clock.mapTicks + clock.GameStartAbsTick, longitude);
-        var forward = GenMath.PositiveMod((SprinklerHour * GenDate.TicksPerHour) - dayTick, GenDate.TicksPerDay);
-        MapStartAbsTick(clock) = clock.GameStartAbsTick + forward;
-
+        var forward = ForwardClock(map, SprinklerHour);
         var sprinkler = SpawnOwned("VFE_Sprinkler", center, map);
         PowerFromBattery(sprinkler, map);
         Named.ids["sprinkler"] = sprinkler.thingIDNumber;
@@ -258,6 +252,18 @@ public static partial class Actions
         var cell = Flag(request, "corner") ? new IntVec3(5, 0, 5) : NamedThing(Str(request, "at")).Position;
         Find.CameraDriver.JumpToCurrentMapLoc(cell);
         Emit("camera_moved", new { cell = cell.ToString(), map = Find.CurrentMap.uniqueID });
+    }
+
+    // Puts a map's clock forward to the start of an hour of its day. Returns by how many ticks.
+    private static int ForwardClock(Map map, int hour)
+    {
+        RequireSynchronized("Changing a map's clock must be synchronized");
+        var clock = map.AsyncTime();
+        var longitude = Find.WorldGrid.LongLatOf(map.Tile).x;
+        var dayTick = GenDate.DayTick(clock.mapTicks + clock.GameStartAbsTick, longitude);
+        var forward = GenMath.PositiveMod((hour * GenDate.TicksPerHour) - dayTick, GenDate.TicksPerDay);
+        MapStartAbsTick(clock) = clock.GameStartAbsTick + forward;
+        return forward;
     }
 
     private static Thing SpawnOwned(string defName, IntVec3 cell, Map map)
