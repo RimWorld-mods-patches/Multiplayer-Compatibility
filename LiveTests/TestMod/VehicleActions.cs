@@ -8,6 +8,7 @@ using HarmonyLib;
 using LudeonTK;
 using Multiplayer.Client;
 using RimWorld;
+using RimWorld.Planet;
 using UnityEngine;
 using Verse;
 using Verse.AI;
@@ -47,6 +48,8 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(VehicleLayout));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(HitVehicle));
         StateGroups["vehicle"] = _ => VehicleState();
+        StateGroups["vehicle_windows"] = _ => VehicleWindowState();
+        RegisterVehicleWorld();
         // Patched before anything calls them, so that no caller can have them inlined.
         GuiHarmony.Patch(AccessTools.Method("Vehicles.Dialog_LoadCargo:BottomButtons"),
             prefix: new HarmonyMethod(typeof(Actions), nameof(AcceptOnceAsked)));
@@ -69,7 +72,10 @@ public static partial class Actions
     /// With "work", a work type, the colonist "worker" is undrafted and does only that: Hauling, which is also how vehicles
     /// are refuelled and loaded, or Construction, which paints them. "asleep" names a colonist put under anesthetic.
     /// With "ammo" the turret is loaded with that def from the cargo, and a steel wall named "target" stands 11 cells
-    /// west. Every other colonist is drafted.
+    /// west. "deploy_time" gives the vehicle's turret a deploy button, and the seconds it takes. "flyer" is the def of a second
+    /// vehicle, named "flyer", fuelled, with the colonist "pilot" at its controls and "flyer_cargo" in its hold; with
+    /// "control_in_flight" it takes orders in the air. "undrafted" names colonists left
+    /// undrafted. With "fish", a def, the vehicle is on a pond where a boat catches that. Every other colonist is drafted. Caravans and vehicles an earlier case left in the world are gone.
     /// </summary>
     [DebugAction(Category, "Live: vehicle layout", allowedGameStates = AllowedGameStates.PlayingOnMap)]
     public static void VehicleLayoutRequest()
@@ -86,11 +92,16 @@ public static partial class Actions
         var layout = json.RootElement;
         var map = Find.Maps.First();
 
-        // An earlier case that failed may have left the load cargo window's session behind.
+        // An earlier case that failed may have left a window's session behind, or a caravan that is still forming.
         var sessions = map.MpComp().sessionManager;
-        foreach (var session in sessions.AllSessions.Where(s => s.GetType().Name == "LoadVehicleCargoSession").ToList())
+        foreach (var session in sessions.AllSessions.Where(s => s.GetType().Name is "LoadVehicleCargoSession" or "CaravanFormingSession").ToList())
         {
             sessions.RemoveSession(session);
+        }
+
+        foreach (var lord in map.lordManager.lords.Where(l => l.LordJob is LordJob_FormAndSendCaravan).ToList())
+        {
+            CaravanFormingUtility.StopFormingCaravan(lord);
         }
 
         if (Named.ids.ContainsKey(Vehicle) && NamedThing(Vehicle) is Pawn { Destroyed: false } old)
@@ -99,8 +110,11 @@ public static partial class Actions
             old.Destroy();
         }
 
+        PlaceFlyer(map, IntVec3.Invalid, null, null);
+        ClearVehicleWorld();
         var center = SiteCenter(map);
         ClearSite(map, SiteAround(center));
+        LayWater(map, center, Str(layout, "fish"));
         foreach (var cell in SiteAround(center))
         {
             // Vehicles take only things of the home area.
@@ -113,6 +127,13 @@ public static partial class Actions
         }
 
         var vehicleDef = GenDefDatabase.GetDef(AccessTools.TypeByName("Vehicles.VehicleDef"), defName);
+        // No vehicle of the mods deploys, so a case gives one the time it takes; the next layout takes it back.
+        if (((ThingDef)vehicleDef).comps.FirstOrDefault(c => c.GetType().Name == "CompProperties_VehicleTurrets") is { } turrets)
+        {
+            AccessTools.Field(turrets.GetType(), "deployTime").SetValue(turrets,
+                layout.TryGetProperty("deploy_time", out var deployTime) ? deployTime.GetSingle() : 0f);
+        }
+
         var vehicle = (Pawn)AccessTools.Method("Vehicles.VehicleSpawner:GenerateVehicle", [vehicleDef.GetType(), typeof(Faction)])
             .Invoke(null, [vehicleDef, Faction.OfPlayer]);
         GenSpawn.Spawn(vehicle, center, map, Rot4.North);
@@ -131,12 +152,7 @@ public static partial class Actions
 
         if (layout.TryGetProperty("cargo", out var cargo))
         {
-            foreach (var entry in cargo.EnumerateObject())
-            {
-                var thing = ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed(entry.Name));
-                thing.stackCount = entry.Value.GetInt32();
-                AccessTools.Method(vehicle.GetType(), "AddOrTransfer", [typeof(Thing)]).Invoke(vehicle, [thing]);
-            }
+            AddCargo(vehicle, cargo);
         }
 
         if (layout.TryGetProperty("seated", out var seated))
@@ -168,6 +184,20 @@ public static partial class Actions
             Named.ids[TurretTarget] = GenSpawn.Spawn(wall, center + new IntVec3(-11, 0, 0), map).thingIDNumber;
         }
 
+        if (Str(layout, "flyer") is { } flyer)
+        {
+            PlaceFlyer(map, center + new IntVec3(8, 0, -3), flyer, Str(layout, "pilot"), Flag(layout, "control_in_flight"),
+                layout.TryGetProperty("flyer_cargo", out var flyerCargo) ? flyerCargo : default);
+        }
+
+        if (layout.TryGetProperty("undrafted", out var undrafted))
+        {
+            foreach (var name in undrafted.EnumerateArray())
+            {
+                CrewMember(name.GetString()).drafter.Drafted = false;
+            }
+        }
+
         if (Str(layout, "asleep") is { } asleep)
         {
             CrewMember(asleep).health.AddHediff(HediffDefOf.Anesthetic);
@@ -183,7 +213,7 @@ public static partial class Actions
         Emit("vehicle_layout", new { id = vehicle.thingIDNumber, cell = center.ToString() });
     }
 
-    // A colonist of the crew: one from an earlier layout, or a new one who can fight, haul and build. Awake, rested, fed
+    // A colonist of the crew: one from an earlier layout, or a new one who can do what the cases need. Awake, rested, fed
     // and with no work to do.
     private static void PlaceCrew(string name, Map map, IntVec3 cell)
     {
@@ -192,8 +222,11 @@ public static partial class Actions
         {
             pawn = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
                 canGeneratePawnRelations: false,
-                validatorPostGear: p => !p.WorkTagIsDisabled(WorkTags.Violent) && !p.WorkTypeIsDisabled(WorkTypeDefOf.Hauling)
-                    && !p.WorkTypeIsDisabled(WorkTypeDefOf.Construction)));
+                validatorPostGear: p => !p.WorkTagIsDisabled(WorkTags.Violent | WorkTags.Social | WorkTags.Animals)
+                    && !p.WorkTypeIsDisabled(WorkTypeDefOf.Hauling)
+                    && !p.WorkTypeIsDisabled(WorkTypeDefOf.Construction)
+                    // A whole stack in one go, as a case may stop at the first load.
+                    && p.GetStatValue(StatDefOf.CarryingCapacity) >= 75f));
             GenSpawn.Spawn(pawn, cell, map);
             Named.ids[name] = pawn.thingIDNumber;
             pawn.workSettings.EnableAndInitializeIfNotAlreadyInitialized();
@@ -242,7 +275,7 @@ public static partial class Actions
 
     /// <summary>
     /// Does one thing with the vehicle from this peer's interface, with the mod's own button, menu, tab or window, where it
-    /// selects the vehicle first. "do" is: "select" (no more than that), "fuel target" ("value", the share of the tank to
+    /// selects the vehicle first ("vehicle" names another than the one laid out). "do" is: "select" (no more than that), "fuel target" ("value", the share of the tank to
     /// drag the fuel gauge's target to), "auto refuel" (the gauge's button), "refuel from cargo" ("count", as the slider
     /// that the gauge's other button opens hands it over), "engine" (the start, stop and switch-off button), "board" ("pawn", "seat"), "board together"
     /// ("pawns"), "disembark" ("pawn"), "drive" ("dx" and "dz" from where it stands, "facing" such as East, or none to let
@@ -250,7 +283,7 @@ public static partial class Actions
     /// accepts), "load" and "cancel load" ("thing", with the thing's own buttons), "move" ("pawn" to "seat", dragged in the
     /// Passengers tab), "haul" ("pawn", with the button and a click on them), "paint" ("red", "green", "blue", in the
     /// painter), "road" ("type", Prioritize or Avoid from the road tool's menu, or none for the tool that clears, on the
-    /// three cells from "dx" and "dz"), "drop" ("def", in the Cargo tab), "aim" (the turret at the target's cell) and "halt" (the turret), "reset settings" (the reset page option of the mod's settings window, which it opens)
+    /// three cells from "dx" and "dz"), "drop" ("def", in the Cargo tab), "deploy" (the button that deploys the turret, or takes it back), "open load dialog" (and leaves it open), "aim" (the turret at the target's cell) and "halt" (the turret), "reset settings" (the reset page option of the mod's settings window, which it opens)
     /// and "close settings".
     /// </summary>
     [DebugAction(Category, "Live: use vehicle", allowedGameStates = AllowedGameStates.PlayingOnMap)]
@@ -259,7 +292,7 @@ public static partial class Actions
         RequireInterface("Use the vehicle from the interface, like a player");
         var request = Request();
         var action = Str(request, "do");
-        var vehicle = (Pawn)NamedThing(Vehicle);
+        var vehicle = (Pawn)NamedThing(Str(request, "vehicle") ?? Vehicle);
         Require(vehicle is { Spawned: true }, "No vehicle is laid out");
         SelectOnly(vehicle);
         switch (action)
@@ -321,6 +354,13 @@ public static partial class Actions
                 var start = vehicle.Position + new IntVec3(Int(request, "dx", 0), 0, Int(request, "dz", 0));
                 MarkRoad(Str(request, "type"), [start, start + IntVec3.East, start + (IntVec3.East * 2)]);
                 break;
+            case "deploy":
+                Press((Command)vehicle.GetGizmos().First(g => g is Command c
+                    && (c.Label == "VF_Deploy".Translate() || c.Label == "VF_Undeploy".Translate())));
+                break;
+            case "open load dialog":
+                Press((Command)vehicle.GetGizmos().First(g => g is Command c && c.Label == "VF_LoadCargo".Translate()));
+                break;
             case "drop":
                 var tab = vehicle.GetInspectTabs().First(t => t.GetType().Name == "ITab_Vehicle_Cargo");
                 var cargo = vehicle.inventory.innerContainer.FirstOrDefault(t => t.def.defName == Str(request, "def"));
@@ -338,6 +378,12 @@ public static partial class Actions
                 break;
             case "close settings":
                 Require(Find.WindowStack.TryRemove(typeof(Dialog_ModSettings)), "The settings window is not open");
+                break;
+            case "fish":
+                Press(vehicle.GetGizmos().OfType<Command_Toggle>().First(c => c.Label == "VF_StartFishing".Translate()));
+                break;
+            case "fire mode":
+                Call(Turret(vehicle), "CycleFireMode");
                 break;
             case "halt":
                 Require(((LocalTargetInfo)ReadPath(Turret(vehicle), "targetInfo")).IsValid, "The turret has no target to give up");
@@ -467,6 +513,39 @@ public static partial class Actions
     }
 
     // The painter's apply button, with one colour for all three of the vehicle's.
+    // A pond for a boat, with "fish" of that def in it: an ordinary item will do. The mod leaves fishing off unless something
+    // registers fish, so it is on from then. Without a def, the pond of an earlier case is dry land again.
+    private static void LayWater(Map map, IntVec3 center, string fish)
+    {
+        foreach (var cell in CellRect.CenteredOn(center, 3))
+        {
+            if (fish != null)
+            {
+                map.terrainGrid.SetTerrain(cell, TerrainDefOf.WaterShallow);
+            }
+            else if (cell.GetTerrain(map).IsWater)
+            {
+                map.terrainGrid.SetTerrain(cell, TerrainDefOf.Soil);
+            }
+        }
+
+        if (fish != null)
+        {
+            AccessTools.Method("Vehicles.Compatibility.FishingCompatibility:AddFishDef").Invoke(null,
+                [map.Biome, center.GetWaterBodyType(map), DefDatabase<ThingDef>.GetNamed(fish), 1f, 1f]);
+        }
+    }
+
+    private static void AddCargo(Pawn vehicle, JsonElement cargo)
+    {
+        foreach (var entry in cargo.EnumerateObject())
+        {
+            var thing = ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed(entry.Name));
+            thing.stackCount = entry.Value.GetInt32();
+            AccessTools.Method(vehicle.GetType(), "AddOrTransfer", [typeof(Thing)]).Invoke(vehicle, [thing]);
+        }
+    }
+
     private static void Paint(Pawn vehicle, Color color)
     {
         Call(vehicle, "ChangeColor");
@@ -522,10 +601,18 @@ public static partial class Actions
     // does. Drawing that control once more here would have Multiplayer watch one count twice.
     private static void AskForCargo(Transferable trad)
     {
-        if (cargoToAsk is { } ask && trad is TransferableOneWay one && AskedRow(ask.Thing, [one]) != null
-            && one.CountToTransfer != ask.Count)
+        if (cargoToAsk is not { } ask || trad is not TransferableOneWay one || AskedRow(ask.Thing, [one]) == null)
+        {
+            return;
+        }
+
+        if (one.CountToTransfer != ask.Count)
         {
             one.AdjustTo(ask.Count);
+        }
+        else if (Find.WindowStack.IsOpen<Dialog_FormCaravan>())
+        {
+            cargoToAsk = null;
         }
     }
 
@@ -610,7 +697,8 @@ public static partial class Actions
     private static object VehicleState()
     {
         var vehicle = (Pawn)NamedThing(Vehicle);
-        var turret = Turret(vehicle);
+        // A boat has none.
+        var turret = ReadPath(vehicle, "CompVehicleTurrets") == null ? null : Turret(vehicle);
         var seats = ((IEnumerable)ReadPath(vehicle, "handlers")).Cast<object>().ToList();
         return new
         {
@@ -631,11 +719,15 @@ public static partial class Actions
                 .ToDictionary(g => g.Key, g => g.Sum(t => t.stackCount)),
             to_load = ((IEnumerable)ReadPath(vehicle, "cargoToLoad")).Cast<TransferableOneWay>()
                 .Where(t => t.HasAnyThing).Select(t => new { thing = ThingName(t.AnyThing), count = t.CountToTransfer }).ToArray(),
-            // The button is disabled while the turret has no gunner.
-            turret_usable = vehicle.GetGizmos().OfType<Command>().Any(g => g.GetType().Name == "Command_TargeterCooldownAction" && !g.Disabled),
-            shells = (int)ReadPath(turret, "shellCount"),
-            turret_target = Target((LocalTargetInfo)ReadPath(turret, "targetInfo")),
-            turret_angle = Math.Round((float)ReadPath(turret, "TurretRotation"), 2),
+            // The button is disabled while the turret has no gunner. Only read for a turret: making a vehicle's buttons can
+            // change it, such as stop its fishing, which a case has to see happen without this report.
+            turret_usable = turret != null && vehicle.GetGizmos().OfType<Command>().Any(g => g.GetType().Name == "Command_TargeterCooldownAction" && !g.Disabled),
+            shells = turret == null ? 0 : (int)ReadPath(turret, "shellCount"),
+            fire_mode = turret == null ? null : (string)ReadPath(turret, "CurrentFireMode.label"),
+            turret_target = turret == null ? null : Target((LocalTargetInfo)ReadPath(turret, "targetInfo")),
+            deployed = turret != null && (bool)ReadPath(vehicle, "CompVehicleTurrets.Deployed"),
+            turret_angle = turret == null ? 0 : Math.Round((float)ReadPath(turret, "TurretRotation"), 2),
+            fishing = ReadPath(vehicle, "fishingTracker") is { } fishing && (bool)ReadPath(fishing, "IsFishing"),
             health = Math.Round(((IEnumerable)ReadPath(vehicle, "statHandler.components")).Cast<object>()
                 .Sum(c => (float)ReadPath(c, "Health")), 2),
             crew = Crew.Where(Named.ids.ContainsKey).Select(n => (Name: n, Pawn: CrewMember(n))).ToDictionary(p => p.Name, p => p.Pawn is not { Spawned: true }

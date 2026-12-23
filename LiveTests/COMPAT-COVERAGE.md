@@ -125,9 +125,10 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
   its map sees its water. The runner downloads Farming and the framework from the Workshop.
 - `vfe-power` (RIMW-153) covers the violence generator's button and two of the mod's settings, a corpse's fuel and the
   solar output. The nuclear plant, whose two settings sync the same way, has no case.
-- `vehicle-framework` (RIMW-154) uses the Highwayman of Vanilla Vehicles Expanded, which the runner downloads with the
-  mod: fuel, crew, driving, cargo, the turret, paint, roads and one of the synced settings. Garage doors are RIMW-158.
-  Flying vehicles, vehicle caravans, upgrades, and fishing, which needs a mod that adds fish, have no case.
+- `vehicle-framework` (RIMW-154) uses the vehicles of Vanilla Vehicles Expanded, which the runner downloads with the
+  mod: fuel, crew, driving, cargo, the turret, paint, roads, vehicle caravans, flying and three of the settings. The mod's
+  release build has fishing switched off, so the fishing cases switch it on themselves. Garage doors are RIMW-158, the
+  settings of single vehicles RIMW-253. Upgrades have no case, as no vehicle of either mod has any.
 - `common-sense-rpg-inventory` tests the unload controls with both mods active. In `mod-settings` (RIMW-31),
   Common Sense's SET10a and SET10b are blocked because the test meals already stay apart in vanilla.
 - Both game windows must be visible for the GUI cases in `vanilla-furniture-expanded`, `vanilla-hair-expanded`,

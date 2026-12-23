@@ -91,7 +91,11 @@ namespace Multiplayer.Compat
                 // An enum, saved as its number.
                 Setting("friendlyFire", () => ref friendlyFire(VehicleMod.settings.main)),
                 Setting("friendlyFireChance", () => ref VehicleMod.settings.main.friendlyFireChance),
-            ]);
+            ], savesOther: () => savingPalette);
+            // The painter's palette is in the settings file too, and is the player's own.
+            MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(ColorStorage), nameof(ColorStorage.AddPalette)),
+                prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreAddPalette)),
+                finalizer: new HarmonyMethod(typeof(VehicleFramework), nameof(PostAddPalette)));
             MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(SectionMain), nameof(SectionMain.ResetSettings)),
                 prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreResetMainSettings)));
             // After the prefix of SyncedModSettings, which puts the values the window shows into the fields.
@@ -102,6 +106,12 @@ namespace Multiplayer.Compat
         // The options that reset the settings run outside of the window's draw, the only place where SyncedModSettings looks
         // for changes, and it would undo them on the next draw. So they wait for that draw.
         private static bool resetMainSettings, drawingSettings;
+
+        private static bool savingPalette;
+
+        private static void PreAddPalette() => savingPalette = true;
+
+        private static void PostAddPalette() => savingPalette = false;
 
         private static bool PreResetMainSettings()
         {
@@ -179,10 +189,6 @@ namespace Multiplayer.Compat
                 foreach (var m in methods.Where(m => m != null))
                     MpCompat.harmony.Patch(m, transpiler: transpiler);
 
-                // Vehicles.WorldVehiclePathGrid:RecalculateAllPerceivedPathCosts is going to run rarely enough
-                // and unless something changed on the world map (like changed tiles) then the result should end
-                // up being the same. The thread should be safe (in general) to keep in a separate thread.
-
                 // Vehicles.VehiclePathing has two methods which (likely) can be kept
                 // threaded. They are used for calculating ConcurrentListThings, but seems like is
                 // ever used for debug related stuff. (RegisterInVehicleRegions/DeregisterInVehicleRegions)
@@ -220,6 +226,12 @@ namespace Multiplayer.Compat
                     AccessTools.GetDeclaredFields(typeof(FishingTracker)).Single(f => f.FieldType == typeof(VehiclePawn)));
                 MP.RegisterSyncWorker<FishingTracker>(SyncFishingTracker);
                 MP.RegisterSyncMethod(typeof(FishingTracker), nameof(FishingTracker.ToggleFishing));
+                // Drawing the button also stops the fishing where it can't go on, for the player who sees the button.
+                MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(FishingTracker), nameof(FishingTracker.GetFishingGizmo)),
+                    prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreFishingGizmo)),
+                    postfix: new HarmonyMethod(typeof(VehicleFramework), nameof(PostFishingGizmo)));
+                MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(VehiclePawn), nameof(VehiclePawn.BaseTickOptimized)),
+                    prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreVehicleTick)));
 
                 // Toggle drafted or (if moving) engage brakes.
                 MpCompat.RegisterLambdaMethod(typeof(VehicleIgnitionController), nameof(VehicleIgnitionController.GetGizmos), 1);
@@ -255,7 +267,8 @@ namespace Multiplayer.Compat
                 MpCompat.RegisterLambdaMethod(typeof(CompFueledTravel), nameof(CompFueledTravel.CompCaravanGizmos), 0, 1).SetDebugOnly();
 
                 MP.RegisterSyncMethod(typeof(CompVehicleTurrets), nameof(CompVehicleTurrets.SetQuotaLevel));
-                // Deploy turret is now a cached field (deployToggle), no lambda to register
+                // Deploy turret, a button the comp makes once and keeps
+                MpCompat.RegisterLambdaMethod(typeof(CompVehicleTurrets), nameof(CompVehicleTurrets.RecacheGizmos), 0);
                 // (Dev) full reload turret. Lambda 0 only filters the seats that work the turret, on every draw.
                 MpCompat.RegisterLambdaDelegate(typeof(CompVehicleTurrets), nameof(CompVehicleTurrets.CompGetGizmosExtra), 1).SetDebugOnly();
 
@@ -263,7 +276,6 @@ namespace Multiplayer.Compat
                 // Turret syncing in separate region
 
                 // `Vehicles.Gizmos` includes patches to add or edit gizmos in existing GetGizmos methods:
-                // `AddVehicleGizmosPassthrough` opens `Dialog_FormVehicleCaravan`, which we need to handle instead.
                 // `GizmosForVehicleCaravans` calls `CaravanFormingUtility.LateJoinFormingCaravan`, which is synced through MP.
             }
 
@@ -451,6 +463,10 @@ namespace Multiplayer.Compat
                 MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(VehiclePawn), nameof(VehiclePawn.OpenLoadCargoDialog)),
                     prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreLoadCargoDialog)));
 
+                // A vehicle that leaves the map, such as one that is launched, takes its session with it
+                MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(VehiclePawn), nameof(VehiclePawn.DeSpawn)),
+                    prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreVehicleDeSpawn)));
+
                 // Prevent the call in MP, as it'll mess with transferables if re-opening the window.
                 MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(Dialog_LoadCargo), "CalculateAndRecacheTransferables"),
                     prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreLoadCargoCalculateAndRecache)));
@@ -566,6 +582,13 @@ namespace Multiplayer.Compat
                     .TransformArgument(0, upgradeNodeSerializer)
                     .SetDebugOnly();
             }
+
+            #endregion
+
+            #region Vehicle caravans
+
+            VehicleFrameworkCaravans.Patch();
+            VehicleFrameworkWorldPaths.Patch();
 
             #endregion
 
@@ -1261,6 +1284,9 @@ namespace Multiplayer.Compat
                     // We'll resolve it from the comp's vehicle during Launch execution.
                     var vehicle = arrivalActionVehicleField(action);
                     sync.Write(vehicle?.thingIDNumber ?? -1);
+                    // How an attack lands: at the edge, in the center or at a place to choose.
+                    if (action is ArrivalAction_LoadMap load)
+                        sync.Write(load.arrivalModeDef);
                 }
             }
             else
@@ -1280,6 +1306,8 @@ namespace Multiplayer.Compat
                     return;
 
                 action = (VehicleArrivalAction)Activator.CreateInstance(type);
+                if (action is ArrivalAction_LoadMap load)
+                    load.arrivalModeDef = sync.Read<AerialVehicleArrivalModeDef>();
                 // Vehicle will be resolved when Launch executes — the CompVehicleLauncher
                 // target is synced separately and has the correct vehicle reference.
                 // Store the ID for now; the Launch method sets it via the comp's Vehicle.
@@ -1427,6 +1455,22 @@ namespace Multiplayer.Compat
                 sync.Write(fishingTrackerVehicleField(tracker));
             else
                 tracker = sync.Read<VehiclePawn>()?.fishingTracker;
+        }
+
+        private static void PreFishingGizmo(FishingTracker __instance, out bool __state) => __state = __instance.fishingNow;
+
+        private static void PostFishingGizmo(FishingTracker __instance, bool __state)
+        {
+            if (MP.IsInMultiplayer)
+                __instance.fishingNow = __state;
+        }
+
+        // The same stop, for everyone at once.
+        private static void PreVehicleTick(VehiclePawn __instance)
+        {
+            var tracker = __instance.fishingTracker;
+            if (MP.IsInMultiplayer && tracker is { IsFishing: true } && __instance.Spawned && (!tracker.HasWorkers || !tracker.CanFish))
+                tracker.StopFishing();
         }
 
         private static void SyncVehicleComponent(SyncWorker sync, ref VehicleComponent comp)
@@ -1653,7 +1697,10 @@ namespace Multiplayer.Compat
             public static LoadVehicleCargoSession drawingSession;
             public static bool allowedToRecacheTransferables = false;
 
-            public override Map Map => vehicle.Map;
+            // Not the vehicle's, which has none once it left.
+            public override Map Map => map;
+
+            private readonly Map map;
 
             // Multiplayer drops the session on saving and loading once its vehicle is gone.
             public override bool IsSessionValid => vehicle != null;
@@ -1667,10 +1714,12 @@ namespace Multiplayer.Compat
             [UsedImplicitly]
             public LoadVehicleCargoSession(Map map) : base(map)
             {
+                this.map = map;
             }
 
             public LoadVehicleCargoSession(Map map, VehiclePawn vehicle) : base(map)
             {
+                this.map = map;
                 this.vehicle = vehicle;
 
                 AddItems();
@@ -1762,6 +1811,12 @@ namespace Multiplayer.Compat
                 MP.GetLocalSessionManager(Map).RemoveSession(this);
             }
 
+            public static void RemoveFor(VehiclePawn vehicle)
+            {
+                if (MP.GetLocalSessionManager(vehicle.Map).GetFirstOfType<LoadVehicleCargoSession>() is { } session && session.vehicle == vehicle)
+                    session.Remove();
+            }
+
             public static bool TryOpenLoadVehicleCargoDialog(VehiclePawn vehicle)
             {
                 if (vehicle?.Map == null)
@@ -1831,16 +1886,29 @@ namespace Multiplayer.Compat
             MP.SetCurrentSessionWithTransferables(session);
         }
 
-        private static void PreDrawLoadCargo(Dialog_LoadCargo __instance)
+        private static void PreVehicleDeSpawn(VehiclePawn __instance)
+        {
+            if (MP.IsInMultiplayer && __instance.Map != null)
+                LoadVehicleCargoSession.RemoveFor(__instance);
+        }
+
+        private static bool PreDrawLoadCargo(Dialog_LoadCargo __instance)
         {
             if (!MP.IsInMultiplayer)
-                return;
+                return true;
+
+            // The vehicle left the map while this player had the window open.
+            if (__instance.vehicle.Map == null)
+            {
+                __instance.Close();
+                return false;
+            }
 
             var session = MP.GetLocalSessionManager(__instance.vehicle.Map).GetFirstOfType<LoadVehicleCargoSession>();
             if (session == null)
             {
                 __instance.Close();
-                return;
+                return false;
             }
 
             SetCurrentLoadCargoSessionState(session);
@@ -1869,6 +1937,8 @@ namespace Multiplayer.Compat
 
                 session.widgetDirty = false;
             }
+
+            return true;
         }
 
         private static void FinalizeDrawLoadCargo()
@@ -2023,7 +2093,14 @@ namespace Multiplayer.Compat
             {
                 base.ExposeData();
 
-                Scribe_Deep.Look(ref vehicles, "vehicles", this);
+                // The mod keeps a flying vehicle among the world's pawns, which are saved already.
+                Scribe_Collections.Look(ref vehicles, "vehicles", LookMode.Reference);
+
+                if (Scribe.mode == LoadSaveMode.PostLoadInit)
+                {
+                    vehicles ??= [];
+                    vehicles.RemoveAll(v => v == null);
+                }
             }
 
             public bool CanExistWith(Session other)
