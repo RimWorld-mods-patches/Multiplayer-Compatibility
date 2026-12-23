@@ -1,8 +1,8 @@
 # Multiplayer Compatibility coverage
 
-Of the 60 most subscribed Workshop items on 2026-12-20, **21** have a dedicated suite.
-Fifteen exercise gameplay and six check loading only. The other 39 have suite tickets in the backlog.
-The 21 account for 52.0% of subscriptions within the top 60. A registered suite can still have failing or blocked cases.
+Of the 60 most subscribed Workshop items on 2026-12-20, **22** have a dedicated suite.
+Sixteen exercise gameplay and six check loading only. The other 38 have suite tickets in the backlog.
+The 22 account for 54.3% of subscriptions within the top 60. A registered suite can still have failing or blocked cases.
 
 Use `multiplayer-compat-livetests --help` to list suites and `--suite <name>` to run one.
 See [Running it](README.md#running-it) for setup.
@@ -49,7 +49,7 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
 | 9 | [Dubs Mint Menus](https://steamcommunity.com/sharedfiles/filedetails/?id=1446523594) | 1,029,521 | yes |  | [GitHub](https://github.com/Dubwise56/Dubs-Mint-Menus) | `DubsMintMenu.cs` | dubs-mint-menus (load) | — |
 | 10 | [Simple sidearms](https://steamcommunity.com/sharedfiles/filedetails/?id=927155256) | 961,929 | no |  | [GitHub](https://github.com/PeteTimesSix/SimpleSidearms) | `SimpleSidearms.cs` | simple-sidearms | Extend RIMW-34 |
 | 11 | [Adaptive Storage Framework](https://steamcommunity.com/sharedfiles/filedetails/?id=3033901359) | 949,618 | no |  | [GitHub](https://github.com/bbradson/Adaptive-Storage-Framework) | `AdaptiveStorageFramework.cs` | — | Suite RIMW-151 |
-| 12 | [Vanilla Furniture Expanded - Farming](https://steamcommunity.com/sharedfiles/filedetails/?id=1957158779) | 920,508 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaFurnitureExpanded-Farming) | `VanillaFurnitureExpandedFarming.cs` | — | Suite RIMW-152 |
+| 12 | [Vanilla Furniture Expanded - Farming](https://steamcommunity.com/sharedfiles/filedetails/?id=1957158779) | 920,508 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaFurnitureExpanded-Farming) | `VanillaFurnitureExpandedFarming.cs` | vfe-farming | Suite RIMW-152 |
 | 13 | [Vanilla Furniture Expanded - Security](https://steamcommunity.com/sharedfiles/filedetails/?id=1845154007) | 911,281 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaFurnitureExpanded-Security) | `VanillaFurnitureExpandedSecurity.cs` | vfe-security | `fb31a4e` |
 | 14 | [Vanilla Furniture Expanded - Power](https://steamcommunity.com/sharedfiles/filedetails/?id=2062943477) | 902,819 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaFurnitureExpanded-Power) | `VanillaFurnitureExpandedPower.cs` | — | Suite RIMW-153 |
 | 15 | [Vanilla Events Expanded](https://steamcommunity.com/sharedfiles/filedetails/?id=1938420742) | 840,435 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaEventsExpanded) | `VanillaEventsExpanded.cs` | vanilla-events-expanded (load) | — |
@@ -121,6 +121,8 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
 - `pick-up-and-haul` (RIMW-150) targets the order of the map's list of things to haul, the unload order and the
   mod's settings. It uses the installed Workshop copy with `AnyGameVersion`. Hauling by animals and mechanoids
   has no case.
+- `vfe-farming` (RIMW-152) runs the sprinkler with the players on one map and on two, as only a player who views
+  its map sees its water. The runner downloads Farming and the framework from the Workshop.
 - `common-sense-rpg-inventory` tests the unload controls with both mods active. In `mod-settings` (RIMW-31),
   Common Sense's SET10a and SET10b are blocked because the test meals already stay apart in vanilla.
 - Both game windows must be visible for the GUI cases in `vanilla-furniture-expanded`, `vanilla-hair-expanded`,
