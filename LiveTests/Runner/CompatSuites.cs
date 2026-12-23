@@ -48,6 +48,8 @@ internal static partial class Suites
         WarmJoinSuite.Definition,
         // Simulation settings, synced at the join and changed mid-game.
         ModSettingsSuite.Definition,
+        // The same settings with two colonies, each with its own pawns and player (RIMW-121).
+        TwoColoniesSuite.Definition,
         // Search and Rescue's triage, and a mid-game join while it runs (RIMW-139).
         SearchAndRescueSuite.Definition,
         // A player's whole mod list rather than one mod.

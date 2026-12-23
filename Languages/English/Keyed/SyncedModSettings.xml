@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<LanguageData>
+
+  <!-- {0} is the name of a mod -->
+  <MpCompatSharedSettingsHostOnly>Only the host can change the settings of {0} in a multiplayer game.</MpCompatSharedSettingsHostOnly>
+  <MpCompatSharedSettingsMissing>This multiplayer game has no settings for {0}, so nobody can change them here. Every player keeps their own, and different ones cause desyncs.</MpCompatSharedSettingsMissing>
+
+  <!-- Geological Landforms -->
+  <MpCompatGeologicalLandformsReset>Reset this game's landform and biome settings to their defaults, for all players?\n\nPersonal options and custom landforms stay as they are.</MpCompatGeologicalLandformsReset>
+
+</LanguageData>

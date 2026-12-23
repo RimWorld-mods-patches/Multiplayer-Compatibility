@@ -25,6 +25,7 @@ public static partial class Actions
         RegisterQualityBuilder();
         RegisterOneSpot();
         RegisterModSettings();
+        RegisterColonies();
         RegisterPatients();
         Sync.RegisterSyncMethod(typeof(Actions), nameof(MakeAllowedArea));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(RemoveAllowedArea));

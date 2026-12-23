@@ -213,8 +213,9 @@ internal sealed class DefaultModsSuite : CompatSuite
 
     private async Task<JsonNode> TakeHostSettingsAsync()
     {
-        // The client's game writes each setting into its settings file, as a player's settings window does; the warm join
-        // restarts it, it reads them, and the host's synced settings then differ from them.
+        // The client leaves, writes each setting into its settings file at the main menu, as a player's settings window
+        // does, and starts its game again; the host's synced settings then differ from them. Not during the game:
+        // compat keeps the settings of a multiplayer game with that game, out of each player's own file.
         // After taking the host's settings, Multiplayer points the client's settings files, read and written, at its copy
         // of the host's until the game restarts on its own. A warm join that declines them restarts the client that way,
         // so the settings below land in its own Config folder.
@@ -224,16 +225,39 @@ internal sealed class DefaultModsSuite : CompatSuite
         foreach (var setting in ClientSettings)
         {
             hostValues[setting] = (await ReadSetting(host, setting.Mod, setting.Field))["after"]?.DeepClone();
-            await SetSetting(client, setting.Mod, setting.Field, setting.Value);
-            // Read back on its own, so the evidence shows the client really held a different value before the join.
-            clientValues[setting] = (await ReadSetting(client, setting.Mod, setting.Field))["after"]?.DeepClone();
-            if (JsonNode.DeepEquals(clientValues[setting], hostValues[setting]))
+        }
+
+        await client.EventAsync("disconnect", "disconnected", ct);
+        await Until(async () => ((await host.SnapshotAsync(ct))["players"] as JsonArray)?.Count == 1, 60,
+            "The host still lists the client after it left");
+        // Its next game is at the main menu once it answers. The one it left is not, for a moment, and a snapshot then
+        // fails: that game is gone, but still counts as played.
+        await client.RestartAsync(new Dictionary<string, string>(), ct);
+        foreach (var setting in ClientSettings)
+        {
+            var set = await SetSetting(client, setting.Mod, setting.Field, setting.Value);
+            clientValues[setting] = set["after"]?.DeepClone();
+        }
+
+        // A new game holds only what the file gave it, so what it reads shows that the file has the client's value.
+        await client.RestartAsync(new Dictionary<string, string>(), ct);
+        var lost = new List<string>();
+        foreach (var setting in ClientSettings)
+        {
+            var fromFile = (await ReadSetting(client, setting.Mod, setting.Field))["after"];
+            if (!JsonNode.DeepEquals(fromFile, clientValues[setting]) || JsonNode.DeepEquals(fromFile, hostValues[setting]))
             {
-                throw new CaseFailure($"{setting.Mod} {setting.Field}: the client's value {clientValues[setting]?.ToJsonString()} is the host's");
+                lost.Add($"{setting.Mod} {setting.Field}: set to {clientValues[setting]?.ToJsonString()}, "
+                    + $"{fromFile?.ToJsonString()} after a restart, the host's is {hostValues[setting]?.ToJsonString()}");
             }
         }
 
-        var join = await WarmJoinAsync(ConfigSync.Accept);
+        if (lost.Count > 0)
+        {
+            throw new CaseFailure("setup: the client's own file does not hold its settings: " + string.Join("; ", lost));
+        }
+
+        var join = await JoinWithOwnSettingsAsync();
         var differing = (join["join_configs"]?["differing"] as JsonArray ?? [])
             .Select(d => ((string?)d ?? "").Split('/')[0].ToLowerInvariant()).ToHashSet();
         var problems = new List<string>();
@@ -275,5 +299,30 @@ internal sealed class DefaultModsSuite : CompatSuite
         // Both play an hour by the host's settings, the restarted client included, without a desync.
         evidence["hour"] = await RunHourAsync();
         return evidence;
+    }
+
+    /// <summary>
+    /// The client's game, at its main menu, joins at a fresh join point and takes the host's settings, as the harness's
+    /// warm join does from a game being played.
+    /// </summary>
+    private async Task<JsonNode> JoinWithOwnSettingsAsync()
+    {
+        await host.EventAsync("arm reload", "reload_armed", ct);
+        await host.InvokeAsync("save reload", ct);
+        await Until(async () => await host.SnapshotAsync(ct) is var s
+            && (bool?)s["reload_reconstructed"] == true && (bool?)s["connected"] == true && (bool?)s["accepting"] == true, 90,
+            "The host made no join point");
+        var configs = await client.RequestAsync("join", "join_configs",
+            new JsonObject { ["desync_traces"] = DesyncTraces, ["configs"] = "accept" }, ct, timeoutSeconds: 120);
+        // No restart means that nothing differed, which the case reports for each setting.
+        if (configs["restart"] is JsonObject restart)
+        {
+            await client.RestartAsync(restart.ToDictionary(v => v.Key, v => (string)v.Value!), ct);
+        }
+
+        return new JsonObject
+        {
+            ["join_configs"] = configs.DeepClone(), ["after"] = Arr(await WaitPair(timeoutSeconds: 300)),
+        };
     }
 }

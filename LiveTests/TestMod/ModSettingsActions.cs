@@ -6,10 +6,13 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Threading;
 using HarmonyLib;
 using LudeonTK;
 using Multiplayer.Client;
+using Multiplayer.Client.Factions;
 using RimWorld;
+using RimWorld.Planet;
 using Verse;
 using Verse.AI.Group;
 
@@ -28,11 +31,21 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SpawnVisitor));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(SetHomeAt));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(PlaceMeal));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(MakeDirt));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(RoomColonies));
+        RegisterSyncedSettings();
         StateGroups["rooms"] = RoomsState;
+        StateGroups["room_beauty"] = RoomBeautyState;
+        StateGroups["beauty_needs"] = BeautyNeedsState;
+        StateGroups["room_colonies"] = _ => roomColonyReads;
         StateGroups["lords"] = LordsState;
+        StateGroups["built"] = BuiltState;
+        StateGroups["experience"] = ExperienceState;
         StateGroups["def_lists"] = DefListsState;
         StateGroups["map_tiles"] = MapTilesState;
         StateGroups["home"] = HomeState;
+        StateGroups["landform_world"] = LandformWorldState;
+        StateGroups["landform_labels"] = LandformLabelsState;
     }
 
     // Whether each named thing's cell is in the home area.
@@ -143,6 +156,174 @@ public static partial class Actions
         return rooms;
     }
 
+    // What the game holds for each named thing's room; asking makes it compute a room that changed, on this peer only.
+    private static object RoomBeautyState(JsonElement names)
+    {
+        return Names(names).ToDictionary(n => n, n =>
+        {
+            var room = NamedThing(n).GetRoom();
+            Require(room != null, $"{n} stands in no room");
+            return (object)new Dictionary<string, object>
+            {
+                ["beauty"] = Number(room.GetStat(RoomStatDefOf.Beauty)),
+                ["impressiveness"] = Number(room.GetStat(RoomStatDefOf.Impressiveness)),
+                ["wealth"] = Number(room.GetStat(RoomStatDefOf.Wealth)),
+                ["space"] = Number(room.GetStat(RoomStatDefOf.Space)),
+                ["cleanliness"] = Number(room.GetStat(RoomStatDefOf.Cleanliness)),
+                ["dirt"] = room.ContainedAndAdjacentThings.Count(t => t.def.defName == "Filth_Dirt"),
+            };
+        });
+    }
+
+    // What each named pawn sees now, and the beauty need that follows it slowly.
+    private static object BeautyNeedsState(JsonElement names)
+    {
+        return Names(names).ToDictionary(n => n, n =>
+        {
+            var pawn = NamedPawn(n);
+            var need = pawn.needs.beauty;
+            Require(need != null, $"{n} has no need for beauty");
+            BeautyUtility.FillBeautyRelevantCells(pawn.PositionHeld, pawn.MapHeld);
+            var cells = BeautyUtility.beautyRelevantCells.Count;
+            return (object)new Dictionary<string, object>
+            {
+                ["sees"] = Number(need.CurrentInstantBeauty()), ["level_now"] = Number(need.CurInstantLevel),
+                ["level"] = need.CurLevel.ToString("R", CultureInfo.InvariantCulture), ["cells"] = cells,
+            };
+        });
+    }
+
+    private static string Number(float value)
+    {
+        return value.ToString("F3", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Puts one layer of dirt on "count" cells of the named thing "in"'s room, on every peer. For example
+    /// {"in": "bed", "count": 10}.
+    /// </summary>
+    [DebugAction(Category, "Live: dirt", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void DirtRequest()
+    {
+        var request = Request();
+        MakeDirt(Str(request, "in"), Int(request, "count", 10));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void MakeDirt(string inRoomOf, int count)
+    {
+        RequireSynchronized("Dirt must be made on every peer");
+        var thing = NamedThing(inRoomOf);
+        var room = thing.GetRoom();
+        Require(room is { ProperRoom: true }, $"{inRoomOf} stands in no closed room");
+        var dirt = DefDatabase<ThingDef>.GetNamed("Filth_Dirt");
+        var cells = room.Cells.Where(c => c.Standable(thing.Map) && c.GetFirstThing(thing.Map, dirt) == null)
+            .OrderBy(c => c.x).ThenBy(c => c.z).Take(count).ToList();
+        Require(cells.Count == count, $"Only {cells.Count} cells of the room are free, not {count}");
+        foreach (var cell in cells)
+        {
+            // Placed itself: the game's own way may refuse a floor, or put the dirt next to it.
+            GenSpawn.Spawn(ThingMaker.MakeThing(dirt), cell, thing.Map);
+        }
+
+        Emit("dirt", new { cells = cells.Select(c => c.ToString()).ToArray() });
+    }
+
+    private static Dictionary<string, object> roomColonyReads;
+
+    /// <summary>
+    /// On every peer, gives a second colony "values" for the settings compat keeps for "mod", and reads the beauty of
+    /// the named thing "in"'s room and what the named "pawn" sees: with each colony active, computed afresh each time,
+    /// and with the map, then the pawn, the other colony's for a moment without the game being told. Then measures
+    /// reads. For example {"mod": "a.b", "in": "bed", "pawn": "looker", "values": {"x": "True"}}.
+    /// </summary>
+    [DebugAction(Category, "Live: room colonies", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void RoomColoniesRequest()
+    {
+        var request = Request();
+        var values = request.GetProperty("values").EnumerateObject().ToList();
+        RoomColonies(Str(request, "mod"), Str(request, "in"), Str(request, "pawn"), values.Select(v => v.Name).ToArray(),
+            values.Select(v => v.Value.GetString()).ToArray());
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void RoomColonies(string mod, string inRoomOf, string pawnName, string[] names, string[] values)
+    {
+        RequireSynchronized("Both peers must give the colony its settings");
+        var thing = NamedThing(inRoomOf);
+        var room = thing.GetRoom();
+        var pawn = NamedPawn(pawnName);
+        var need = pawn.needs.beauty;
+        var own = Find.FactionManager.OfPlayer;
+        var other = new Faction { loadID = OtherColony, def = own.def };
+        var reads = new Dictionary<string, object>();
+        void Read(string when) => reads[when] = new Dictionary<string, object>
+        {
+            ["beauty"] = Number(room.GetStat(RoomStatDefOf.Beauty)),
+            ["impressiveness"] = Number(room.GetStat(RoomStatDefOf.Impressiveness)),
+            ["sees"] = Number(need.CurrentInstantBeauty()), ["level_now"] = Number(need.CurInstantLevel),
+        };
+        // Sets the field itself: the game is not to be told, and gets its own value back.
+        void ReadWithOther(object holder, string when)
+        {
+            var field = Traverse.Create(holder).Field("factionInt");
+            var before = field.GetValue();
+            field.SetValue(other);
+            try
+            {
+                // The first to ask about the room is not a stat but what it would become.
+                room.GetRoomRoleIfBuildingPlaced(ThingDefOf.Bed);
+                Read(when);
+            }
+            finally
+            {
+                field.SetValue(before);
+            }
+        }
+
+        Read("own colony");
+        FactionExtensions.PushFaction(null, other);
+        try
+        {
+            AccessTools.Method("Multiplayer.Compat.SyncedModSettings:ChangeSettings")
+                .Invoke(null, [mod, names, values, "test"]);
+            room.Notify_BedTypeChanged();
+            Read("other colony looks first");
+        }
+        finally
+        {
+            FactionExtensions.PopFaction();
+        }
+
+        Read("own colony looks second");
+        room.Notify_BedTypeChanged();
+        Read("own colony looks first");
+
+        ReadWithOther(thing.Map.Parent, "map is the other colony's");
+        room.GetRoomRoleIfBuildingPlaced(ThingDefOf.Bed);
+        Read("map is the own colony's again");
+        ReadWithOther(pawn, "pawn is the other colony's");
+        roomColonyReads = reads;
+        Emit("room_colonies", new
+        {
+            reads,
+            stat_ns = Measure(200000, () => room.GetStat(RoomStatDefOf.Beauty)),
+            need_ns = Measure(2000, () => _ = need.CurInstantLevel),
+        });
+    }
+
+    // Nanoseconds for one call.
+    private static double Measure(int rounds, Action call)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < rounds; i++)
+        {
+            call();
+        }
+
+        return watch.Elapsed.TotalMilliseconds * 1e6 / rounds;
+    }
+
     /// <summary>
     /// Spawns "name", a member of the first civil outlander faction by load ID (one is added, hidden, when the world
     /// has none), made neutral to the colony if it was hostile, "distance" cells or a little more from the named thing
@@ -220,6 +401,53 @@ public static partial class Actions
         }
 
         return lords;
+    }
+
+    // Each named pawn's experience in every skill, by skill def, with what its levels took.
+    private static object ExperienceState(JsonElement names)
+    {
+        return Names(names).ToDictionary(n => n, n => NamedPawn(n).skills.skills
+            .ToDictionary(s => s.def.defName, s => s.XpTotalEarned + s.xpSinceLastLevel));
+    }
+
+    // What stands of each building def on the maps: the finished building, its blueprint or its frame, with its cell,
+    // and whether it is to be deconstructed.
+    private static object BuiltState(JsonElement names)
+    {
+        var built = new Dictionary<string, object>();
+        foreach (var name in Names(names))
+        {
+            var defs = new[] { name, "Frame_" + name, "Blueprint_" + name };
+            built[name] = Find.Maps.OrderBy(m => m.uniqueID)
+                .SelectMany(m => m.listerThings.AllThings.Where(t => defs.Contains(t.def.defName))
+                    .OrderBy(t => t.thingIDNumber)
+                    .Select(t => $"{t.def.defName} {t.Position}"
+                        + (m.designationManager.DesignationOn(t, DesignationDefOf.Deconstruct) != null
+                            ? " to deconstruct" : "")))
+                .ToArray();
+        }
+
+        return built;
+    }
+
+    /// <summary>
+    /// Builds "def" on the cell of the named thing "at" from this peer's interface, as a player does with the architect
+    /// menu. For example {"def": "TradingSpot", "at": "log"}.
+    /// </summary>
+    [DebugAction(Category, "Live: build", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void Build()
+    {
+        RequireInterface("Build from the interface, like a player");
+        var request = Request();
+        var def = DefDatabase<ThingDef>.GetNamedSilentFail(Str(request, "def") ?? "");
+        Require(def is { category: ThingCategory.Building }, $"{Str(request, "def")} is no building");
+        var at = NamedThing(Str(request, "at"));
+        Require(at is { Spawned: true }, $"{Str(request, "at")} is not spawned");
+        var designator = new Designator_Build(def);
+        var accepted = designator.CanDesignateCell(at.Position);
+        Require(accepted.Accepted, $"{def.defName} cannot be built at {at.Position}: {accepted.Reason}");
+        designator.DesignateSingleCell(at.Position);
+        Emit("build", new { def = def.defName, cell = at.Position.ToString() });
     }
 
     /// <summary>
@@ -344,61 +572,184 @@ public static partial class Actions
         return type == typeof(string) ? text : Convert.ChangeType(text, type, CultureInfo.InvariantCulture);
     }
 
-    /// <summary>
-    /// On this peer only, as a player does in Geological Landforms' landforms tab: disables the landforms "disable"
-    /// (their IDs, or "all" for every landform a world tile can have), or enables every landform with "disable": [],
-    /// then applies the change as the tab does and writes the settings. For example {"disable": ["all"]}.
-    /// </summary>
-    [DebugAction(Category, "Live: landforms", allowedGameStates = AllowedGameStates.Playing)]
-    public static void Landforms()
+    /// <summary>Lets this peer's game log its full number of messages again, before it stops to avoid spam.</summary>
+    [DebugAction(Category, "Live: renew log", allowedGameStates = AllowedGameStates.Playing)]
+    public static void RenewLog()
     {
-        RequireInterface("Change settings from the interface, like a player");
-        var request = Request();
-        Require(request.TryGetProperty("disable", out var list), "Say which landforms to \"disable\"");
-        var settingsType = AccessTools.TypeByName(LandformsSettingsType);
-        Require(settingsType != null, "Geological Landforms is not loaded");
-        var modType = AccessTools.TypeByName("GeologicalLandforms.GeologicalLandformsMod");
-        var settings = AccessTools.Field(modType, "Settings").GetValue(null);
-        Require(settings != null, "Geological Landforms has no settings yet");
-        var disabled = (IList<string>)AccessTools.Property(settingsType, "CurrentlyDisabledLandforms")
-            .GetValue(settings);
-        var ids = list.EnumerateArray().Select(e => e.GetString()).ToList();
-        if (ids.Contains("all"))
-        {
-            ids = AllLandformIds();
-        }
-
-        disabled.Clear();
-        foreach (var id in ids)
-        {
-            disabled.Add(id);
-        }
-
-        // What the landforms tab does when a row changes.
-        AccessTools.Method(settingsType, "ApplyExclusions").Invoke(settings, [true, true]);
-        var customization = AccessTools.TypeByName("GeologicalLandforms.TileMutatorsCustomization");
-        AccessTools.Method(customization, "RefreshCustomization").Invoke(null, []);
-        AccessTools.Method(AccessTools.TypeByName("MapPreview.MapPreviewAPI"), "NotifyWorldChanged").Invoke(null, []);
-        ((ModSettings)settings).Write();
-        Emit("landforms", new { disabled = disabled.ToArray() });
+        Log.ResetMessageCount();
+        Emit("log_renewed", new { });
     }
 
-    // Every landform a world tile can be given: those with a world tile requirement, as the landforms tab lists them.
-    private static List<string> AllLandformIds()
+    /// <summary>
+    /// The rows of Geological Landforms' settings window a case clicks, by their whole labels: in "landforms" each
+    /// landform of its map features tab that is not disabled, by ID, and in "biome" the first map's biome of its biome
+    /// tab.
+    /// </summary>
+    [DebugAction(Category, "Live: landform rows", allowedGameStates = AllowedGameStates.Playing)]
+    public static void LandformRows()
     {
         var manager = AccessTools.TypeByName("GeologicalLandforms.GraphEditor.LandformManager");
+        Require(manager != null, "Geological Landforms is not loaded");
         var landforms = (IDictionary)AccessTools.Property(manager, "LandformsById").GetValue(null);
-        var ids = new List<string>();
+        var labels = AccessTools.TypeByName("GeologicalLandforms.UserInterfaceUtils");
+        var labelOf = AccessTools.Method(labels, "LabelForLandform");
+        var disabled = LandformList("CurrentlyDisabledLandforms");
+        var rows = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (DictionaryEntry entry in landforms)
         {
-            if (Traverse.Create(entry.Value).Property("WorldTileReq").GetValue() != null)
+            var id = (string)entry.Key;
+            var landform = Traverse.Create(entry.Value);
+            // The tab leaves out the experimental ones while they are off, and the mod's own building blocks.
+            if (landform.Property("WorldTileReq").GetValue() != null && !disabled.Contains(id)
+                && !landform.Property("Manifest").Property("IsExperimental").GetValue<bool>()
+                && (!landform.Property("IsInternal").GetValue<bool>() || id == "BiomeTransitions"))
             {
-                ids.Add((string)entry.Key);
+                rows[id] = (string)labelOf.Invoke(null, [entry.Value]);
             }
         }
 
-        ids.Sort(StringComparer.Ordinal);
-        return ids;
+        var biome = Find.Maps.First().TileInfo.PrimaryBiome;
+        Emit("landform_rows", new
+        {
+            landforms = rows, biome = biome.defName,
+            biome_row = (string)AccessTools.Method(labels, "LabelForBiome").Invoke(null, [biome, false]),
+        });
+    }
+
+    private static Thread landformReader;
+    private static volatile bool landformReading;
+    private static int landformReads;
+    private static string landformMisread;
+
+    /// <summary>
+    /// Until "stop landform reader", computes the landforms of up to 200 tiles that have some, the maps' first, on
+    /// another thread over and over, as Map Preview does, and compares them with what they were at the start.
+    /// </summary>
+    [DebugAction(Category, "Live: landform reader", allowedGameStates = AllowedGameStates.Playing)]
+    public static void LandformReader()
+    {
+        Require(landformReader == null, "The landform reader is still running");
+        var read = AccessTools.Method("GeologicalLandforms.WorldTileInfo:Get", [typeof(int), typeof(bool)]);
+        string Read(int tile) => string.Join(", ", ((IEnumerable)Traverse
+                .Create(read.Invoke(null, [tile, false])).Property("Landforms").GetValue() ?? Array.Empty<object>())
+            .Cast<object>().Select(l => (string)Traverse.Create(l).Property("Id").GetValue()));
+
+        // A tile that fails to compute has none, so an error shows too.
+        var tiles = Find.Maps.Select(m => m.Tile).Where(t => t.Valid && t.Layer.IsRootSurface).Select(t => t.tileId)
+            .Concat(Enumerable.Range(0, Find.WorldGrid.TilesCount)).Distinct()
+            .Select(t => (Tile: t, Landforms: Read(t))).Where(t => t.Landforms != "").Take(200).ToList();
+        landformReads = 0;
+        landformMisread = null;
+        landformReading = true;
+        landformReader = new Thread(() =>
+        {
+            try
+            {
+                while (landformReading && landformMisread == null)
+                {
+                    foreach (var (tile, expected) in tiles)
+                    {
+                        var now = Read(tile);
+                        if (now != expected)
+                        {
+                            landformMisread = $"tile {tile}: {now}, not {expected}";
+                            break;
+                        }
+
+                        landformReads++;
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                landformMisread = exception.ToString();
+            }
+        }) { IsBackground = true };
+        landformReader.Start();
+        Emit("landform_reader", new { tiles = tiles.Count });
+    }
+
+    /// <summary>Ends "landform reader" and reports how many tiles it read and the first that differed.</summary>
+    [DebugAction(Category, "Live: stop landform reader", allowedGameStates = AllowedGameStates.Playing)]
+    public static void StopLandformReader()
+    {
+        Require(landformReader != null, "The landform reader is not running");
+        landformReading = false;
+        Require(landformReader.Join(5000), "The landform reader does not stop");
+        landformReader = null;
+        Emit("landform_reader_stopped", new { reads = landformReads, misread = landformMisread });
+    }
+
+    // Geological Landforms' settings object, which the game reads.
+    private static object LandformSettings()
+    {
+        var modType = AccessTools.TypeByName("GeologicalLandforms.GeologicalLandformsMod");
+        Require(modType != null, "Geological Landforms is not loaded");
+        return AccessTools.Field(modType, "Settings").GetValue(null);
+    }
+
+    private static List<string> LandformList(string property)
+    {
+        var list = (List<string>)AccessTools.Property(AccessTools.TypeByName(LandformsSettingsType), property)
+            .GetValue(LandformSettings());
+        return list.OrderBy(n => n, StringComparer.Ordinal).ToList();
+    }
+
+    // What Geological Landforms' settings do to the world: the landforms disabled, the biomes without them, and how
+    // hard its tiles are to cross. A landform makes an impassable mountain passable. "mountain" is the first such tile
+    // that can be reached from the first map, or the "tile" asked for, and whether it still can.
+    private static object LandformWorldState(JsonElement request)
+    {
+        var surface = Find.WorldGrid.Surface;
+        var costs = Find.WorldPathGrid.layerMovementDifficulty[surface];
+        var home = Find.Maps.First().Tile;
+        var hash = 0;
+        var passable = 0;
+        PlanetTile? mountain = null;
+        if (request.ValueKind == JsonValueKind.Object && request.TryGetProperty("tile", out var asked))
+        {
+            mountain = new PlanetTile(asked.GetInt32(), surface);
+        }
+
+        for (var i = 0; i < costs.Length; i++)
+        {
+            hash = Gen.HashCombineInt(hash, BitConverter.SingleToInt32Bits(costs[i]));
+            var tile = new PlanetTile(i, surface);
+            if (Find.WorldGrid[tile].hilliness == Hilliness.Impassable && Find.WorldPathGrid.Passable(tile))
+            {
+                passable++;
+                mountain ??= Find.WorldReachability.CanReach(home, tile) ? tile : null;
+            }
+        }
+
+        var settings = LandformSettings();
+        var properties = AccessTools.Method("GeologicalLandforms.ExtensionUtils:Properties", [typeof(BiomeDef)]);
+        return new Dictionary<string, object>
+        {
+            ["disabled"] = LandformList("CurrentlyDisabledLandforms"),
+            ["disabled_features"] = LandformList("CurrentlyDisabledTileMutators"),
+            ["biomes_without"] = DefDatabase<BiomeDef>.AllDefsListForReading
+                .Where(b => !Traverse.Create(properties.Invoke(null, [b])).Field("allowLandformsByUser")
+                    .GetValue<bool>())
+                .Select(b => b.defName).ToArray(),
+            // Both sets of lists: the game uses one with Odyssey and the other without.
+            ["saved_lists"] = AccessTools.GetDeclaredFields(settings.GetType())
+                .Where(f => !f.IsStatic && f.FieldType.GenericTypeArguments.Contains(typeof(List<string>)))
+                .ToDictionary(f => f.Name, f => string.Join(",", Traverse.Create(f.GetValue(settings)).Field("Value")
+                    .GetValue<List<string>>().OrderBy(n => n, StringComparer.Ordinal))),
+            ["costs_hash"] = hash,
+            ["passable_mountains"] = passable,
+            ["mountain"] = mountain == null ? null : (int)mountain.Value,
+            ["mountain_passable"] = mountain != null && Find.WorldPathGrid.Passable(mountain.Value),
+            ["mountain_reachable"] = mountain != null && Find.WorldReachability.CanReach(home, mountain.Value),
+        };
+    }
+
+    // This player's own option in Geological Landforms' window, which is not part of the game.
+    private static object LandformLabelsState(JsonElement _)
+    {
+        return Traverse.Create(LandformSettings()).Field("ShowTileMutatorContentSourceLabel").Field("Value")
+            .GetValue<bool>();
     }
 
     // Def fields that hold a list of defs, which the "defs" group shows only as the list's type: each as the defs'
