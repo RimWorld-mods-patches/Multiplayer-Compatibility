@@ -1,8 +1,8 @@
 # Multiplayer Compatibility coverage
 
-On 2026-12-20, **20 of the 60 most subscribed Workshop items** had a dedicated suite on `integration`.
-Fourteen exercise gameplay and six check loading only. The other 40 have suite tickets in the backlog.
-The 20 account for 47.7% of subscriptions within the top 60. A registered suite can still have failing or blocked cases.
+Of the 60 most subscribed Workshop items on 2026-12-20, **21** have a dedicated suite.
+Fifteen exercise gameplay and six check loading only. The other 39 have suite tickets in the backlog.
+The 21 account for 52.0% of subscriptions within the top 60. A registered suite can still have failing or blocked cases.
 
 Use `multiplayer-compat-livetests --help` to list suites and `--suite <name>` to run one.
 See [Running it](README.md#running-it) for setup.
@@ -40,7 +40,7 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
 |---:|---|---:|---|---|---|---|---|---|
 | 1 | [HugsLib](https://steamcommunity.com/sharedfiles/filedetails/?id=818773962) | 2,487,111 | no |  | [1.7 port, PR #118](https://github.com/UnlimitedHugs/RimworldHugsLib/pull/118) | `HugsLib.cs` | hugslib (load) | — |
 | 2 | [Vanilla Expanded Framework](https://steamcommunity.com/sharedfiles/filedetails/?id=2023507013) | 2,068,184 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaExpandedFramework) | `VanillaExpandedFramework.cs`, `VanillaExpandedFrameworkReferenced.cs` | vanilla-expanded-framework, vfe-factory | `2a9b2f0`, `b0c4aa0` |
-| 3 | [Pick Up And Haul](https://steamcommunity.com/sharedfiles/filedetails/?id=1279012058) | 1,760,159 | no |  | [GitHub](https://github.com/Mehni/PickUpAndHaul) | `PickupAndHaul.cs` | — | Suite RIMW-150 |
+| 3 | [Pick Up And Haul](https://steamcommunity.com/sharedfiles/filedetails/?id=1279012058) | 1,760,159 | no |  | [GitHub](https://github.com/Mehni/PickUpAndHaul) | `PickupAndHaul.cs` | pick-up-and-haul | Suite RIMW-150 |
 | 4 | [Allow Tool](https://steamcommunity.com/sharedfiles/filedetails/?id=761421485) | 1,377,061 | no |  | [1.7 port, PR #66](https://github.com/UnlimitedHugs/RimworldAllowTool/pull/66) | `AllowTool.cs` | allow-tool | Extend RIMW-33, `738a5ab` |
 | 5 | [Humanoid Alien Races](https://steamcommunity.com/sharedfiles/filedetails/?id=839005762) | 1,135,408 | yes |  | [GitHub](https://github.com/erdelf/AlienRaces) | `AlienRace.cs` | humanoid-alien-races (load) | — |
 | 6 | [Vanilla Furniture Expanded](https://steamcommunity.com/sharedfiles/filedetails/?id=1718190143) | 1,124,054 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaFurnitureExpanded) | `VanillaFurnitureExpanded.cs` | vanilla-furniture-expanded | — |
@@ -117,8 +117,10 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
   `RunandGunContinued.cs`. Both continuations have a 1.7 tag. Check the package ID before attributing results.
 - `default-mods` (RIMW-40) loads 62 Workshop mods, checks nine compat registrations and covers an hour of play,
   a view switch, a rejoin and configuration sync. `warm-join` (RIMW-30) runs the same list for a day with three
-  rejoins. Both include Pick Up And Haul. RIMW-39 plans a colony hauling check. RIMW-150 targets the mod's
-  haulable list and unload order specifically.
+  rejoins. Both include Pick Up And Haul. RIMW-39 plans a colony hauling check.
+- `pick-up-and-haul` (RIMW-150) targets the order of the map's list of things to haul, the unload order and the
+  mod's settings. It uses the installed Workshop copy with `AnyGameVersion`. Hauling by animals and mechanoids
+  has no case.
 - `common-sense-rpg-inventory` tests the unload controls with both mods active. In `mod-settings` (RIMW-31),
   Common Sense's SET10a and SET10b are blocked because the test meals already stay apart in vanilla.
 - Both game windows must be visible for the GUI cases in `vanilla-furniture-expanded`, `vanilla-hair-expanded`,

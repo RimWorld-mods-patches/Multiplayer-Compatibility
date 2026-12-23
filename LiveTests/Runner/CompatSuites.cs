@@ -10,6 +10,7 @@ internal static partial class Suites
         VanillaExpandedFrameworkSuite.Definition,
         // The framework's production buildings, which no compat patch of its own covers.
         VfeFactorySuite.Definition,
+        PickUpAndHaulSuite.Definition,
         AllowToolSuite.Definition,
         LoadOnlySuite.Define("humanoid-alien-races", "Humanoid Alien Races; its styling-station patch needs a race mod", "HAR",
             new("erdelf.humanoidalienraces", "Humanoid Alien Races", "https://github.com/erdelf/AlienRaces")),
