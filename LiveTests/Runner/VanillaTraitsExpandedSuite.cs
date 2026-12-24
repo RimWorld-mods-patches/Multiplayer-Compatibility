@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-317: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Vanilla Traits Expanded: traits that react to a player's orders, to enemies and to the colony's animals. The orders are
 /// given with the game's own right-click menu. Mining rock that never breaks stands for work that lasts.
