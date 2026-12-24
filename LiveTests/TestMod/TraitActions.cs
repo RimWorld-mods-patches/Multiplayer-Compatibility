@@ -34,6 +34,12 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(TraitLayout));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(Newcomers));
         StateGroups["traits"] = _ => TraitState();
+        StopConditions["drafted pawn elsewhere"] = request =>
+        {
+            var from = request.GetProperty("pawns").EnumerateArray().Select(n => n.GetString()).ToDictionary(n => n, n => NamedThing(n).Position);
+            return () => from.Any(p => NamedThing(p.Key) is not Pawn { Spawned: true } pawn
+                || (pawn.CurJobDef == JobDefOf.Wait_Combat && pawn.Position != p.Value));
+        };
     }
 
     /// <summary>

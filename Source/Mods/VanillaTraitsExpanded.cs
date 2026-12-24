@@ -73,7 +73,9 @@ namespace Multiplayer.Compat
             }
 
             if (!replaced)
+            {
                 Log.Error("Vanilla Traits Expanded: cowards could not be patched for games with several factions");
+            }
         }
 
         private static Faction PlayerFactionFor(Faction pawnFaction)

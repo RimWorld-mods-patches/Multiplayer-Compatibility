@@ -227,20 +227,21 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
     {
         string[] names = ["one", "two", "three", "four"];
         await LayOutAsync(names.Select((n, i) => Colonist(n, "VTE_Coward", (2 * i) - 3)).ToArray(), enemy: true);
+        // Read before the game runs: a coward may flee at any time after that.
+        var before = await PeersAsync();
         foreach (var name in names)
         {
             await DraftAsync(name);
         }
 
-        await RunForAsync(30);
-        var before = await PeersAsync(t => names.All(n => (bool)Pawn(t, n)["drafted"]!));
-        // A coward stands still until the trait acts, and one that leaves the map instead of fleeing is on the way out by then.
-        await RunAsync(t => names.Any(n => (string?)Pawn(t, n)["job"] != "Wait_Combat"));
-        var acted = await PeersAsync();
-        await RunForAsync(60);
+        // A drafted coward stands still, runs away and stands still again, 30 cells away at most. One that leaves the map
+        // instead gives up after 1000 ticks, much further away, or is gone.
+        await RunUntilStoppedAsync("drafted pawn elsewhere", new JsonObject { ["pawns"] = new JsonArray(names.Select(n => (JsonNode)n).ToArray()) },
+            timeoutSeconds: 240);
         var after = await PeersAsync();
-        return Check(names.Any(n => (string?)Pawn(acted, n)["job"] == "Flee" && Cell(before, n) != Cell(after, n))
-                && names.All(n => (string?)Pawn(acted, n)["job"] is "Flee" or "Wait_Combat"), "No coward fled, or one did something else", ("before", before), ("acted", acted), ("after", after));
+        return Check(names.All(n => Present(after, n) && (bool)Pawn(after, n)["drafted"]! && Moved(before, after, n) <= 35)
+                && names.Any(n => Moved(before, after, n) > 0),
+            "No coward fled, or one went further than a flight", ("before", before), ("after", after));
     }
 
     private async Task<JsonNode> AnimalsAsync()
@@ -283,8 +284,7 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
 
     private static (string, JsonNode)[] Ticks(string[] traits, bool on)
     {
-        // The window lists the traits from Z to A.
-        return traits.OrderByDescending(t => t, StringComparer.Ordinal).Select(t => (t, (JsonNode)on)).ToArray();
+        return traits.Select(t => (t, (JsonNode)on)).ToArray();
     }
 
     private async Task LayOutAsync(JsonObject[] pawns, int rocks = 0, int mortars = 0, int animals = 0, bool enemy = false)
@@ -386,6 +386,9 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
 
     private static JsonObject Traits(JsonObject report) => report["state"]!["traits"]!.DeepClone().AsObject();
 
+    // Whether the pawn is on a map.
+    private static bool Present(JsonObject traits, string name) => traits["pawns"]![name] is not null;
+
     private static JsonNode Pawn(JsonObject traits, string name) => traits["pawns"]![name]!;
 
     private static double Speed(JsonObject traits, string name) => (double)Pawn(traits, name)["work_speed"]!;
@@ -404,6 +407,13 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
     private static bool Asleep(JsonObject traits, string name) => (bool)Pawn(traits, name)["asleep"]!;
 
     private static string Cell(JsonObject traits, string name) => (string)Pawn(traits, name)["cell"]!;
+
+    // How many cells the pawn is away from where it was, along the longer axis.
+    private static int Moved(JsonObject before, JsonObject after, string name) =>
+        Coordinates(before, name).Zip(Coordinates(after, name), (a, b) => Math.Abs(a - b)).Max();
+
+    private static int[] Coordinates(JsonObject traits, string name) =>
+        Cell(traits, name).Trim('(', ')').Split(',').Select(int.Parse).ToArray();
 
     private static double AnimalsMood(JsonObject traits) => (double)Pawn(traits, "menagerist")["animals_mood"]!;
 
