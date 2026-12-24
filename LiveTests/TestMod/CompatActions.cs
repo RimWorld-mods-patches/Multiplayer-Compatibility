@@ -31,6 +31,7 @@ public static partial class Actions
         RegisterHauling();
         RegisterFarming();
         RegisterPower();
+        RegisterTraits();
         RegisterVehicles();
         Sync.RegisterSyncMethod(typeof(Actions), nameof(MakeAllowedArea));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(RemoveAllowedArea));
