@@ -81,7 +81,10 @@ internal sealed class AllowToolSuite : CompatSuite
     }
 
     // Saved only while forbidden.
-    private static bool Forbidden(XElement saved) => Value(saved, "forbidden") == "True";
+    private static bool Forbidden(XElement saved)
+    {
+        return Value(saved, "forbidden") == "True";
+    }
 
     private async Task<JsonNode> AllowAllAsync()
     {
@@ -362,13 +365,25 @@ internal sealed class AllowToolSuite : CompatSuite
         return new JsonObject { ["marks"] = new JsonArray(names.Select(n => (JsonNode)n).ToArray()) };
     }
 
-    private static JsonObject PartyHunt() => new() { ["party_hunt"] = true };
+    private static JsonObject PartyHunt()
+    {
+        return new() { ["party_hunt"] = true };
+    }
 
-    private static int Tick(JsonObject report) => (int)report["state"]!["tick"]!;
+    private static int Tick(JsonObject report)
+    {
+        return (int)report["state"]!["tick"]!;
+    }
 
-    private static JsonNode Mark(JsonObject report, string name) => report["state"]!["marks"]![name]!;
+    private static JsonNode Mark(JsonObject report, string name)
+    {
+        return report["state"]!["marks"]![name]!;
+    }
 
-    private static bool IsForbidden(JsonObject report, string name) => (bool)Mark(report, name)["forbidden"]!;
+    private static bool IsForbidden(JsonObject report, string name)
+    {
+        return (bool)Mark(report, name)["forbidden"]!;
+    }
 
     private static bool IsMarked(JsonObject report, string name)
     {
@@ -380,7 +395,10 @@ internal sealed class AllowToolSuite : CompatSuite
         return report["state"]!["party_hunt"]!["pawns"]!.AsArray().Any(p => (string?)p == Hunter);
     }
 
-    private static bool FinishesOff(JsonObject report) => (bool)report["state"]!["party_hunt"]!["auto_finish_off"]!;
+    private static bool FinishesOff(JsonObject report)
+    {
+        return (bool)report["state"]!["party_hunt"]!["auto_finish_off"]!;
+    }
 
     private static List<string> MineOrders(JsonObject report)
     {
