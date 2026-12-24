@@ -427,6 +427,31 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     }
 
     /// <summary>
+    /// Runs the game until it pauses itself, as soon as a condition of the test mod's run until action holds on the host. For
+    /// a case that acts on something while it still goes on: the pause of <see cref="RunUntilStateAsync"/> is a request after
+    /// the one that saw the condition, and by then a drive or a flight can be over.
+    /// </summary>
+    protected async Task RunUntilStoppedAsync(string until, JsonObject? with = null, string speed = "Normal", int timeoutSeconds = 180)
+    {
+        var request = with ?? [];
+        request["until"] = until;
+        request["speed"] = speed;
+        try
+        {
+            await host.RequestAsync("run until", "run_stopped", request, ct, timeoutSeconds);
+        }
+        catch (TimeoutException)
+        {
+            await host.RequestAsync("run until", "run_stopped", new JsonObject { ["until"] = "nothing" }, ct);
+            // A desync also stops the game; the failure then names it.
+            await WaitPair();
+            throw new CaseFailure($"The game did not reach this in {timeoutSeconds} s: {request.ToJsonString()}");
+        }
+
+        await WaitPair(p => p.All(MultiplayerAcceptance.Paused));
+    }
+
+    /// <summary>
     /// A step of a bill case, taken with the game paused: each peer's log from now, host first, and the host's tick.
     /// Only searches at or after the tick count, so nothing logged before the step can stand in for a search after it.
     /// </summary>

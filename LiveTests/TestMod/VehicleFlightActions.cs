@@ -23,11 +23,16 @@ public static partial class Actions
     // The settlement of a case goes by its name, which a peer that rejoins still has.
     private const string SettlementName = "Live test";
 
+    private const string CaseSite = "site";
+
+    private static Site SiteOfCase => Find.WorldObjects.Sites.SingleOrDefault(s => s.customLabel == SettlementName);
+
     private static Settlement SettlementOfCase => Find.WorldObjects.Settlements.SingleOrDefault(s => s.Name == SettlementName);
 
     private static void RegisterVehicleFlight()
     {
         Sync.RegisterSyncMethod(typeof(Actions), nameof(PlaceSettlement));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(PlaceSite));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(ClearVehicleLog));
         GuiHarmony.Patch(AccessTools.Method("Vehicles.VehiclePawn:SpawnSetup"),
             postfix: new HarmonyMethod(typeof(Actions), nameof(LogVehicleSpawn)));
@@ -65,8 +70,11 @@ public static partial class Actions
     public static void PlaceSettlement(int steps, bool friendly)
     {
         RequireSynchronized("Founding a settlement must be synchronized");
-        var faction = Find.FactionManager.AllFactionsListForReading.First(f => !f.IsPlayer
-            && f.HostileTo(Faction.OfPlayer) == !friendly && f.def.settlementGenerationWeight > 0);
+        // A friendly one with room for the goodwill of a gift.
+        var faction = Find.FactionManager.AllFactionsListForReading.FirstOrDefault(f => !f.IsPlayer
+            && f.HostileTo(Faction.OfPlayer) == !friendly && f.def.settlementGenerationWeight > 0
+            && (!friendly || f.PlayerGoodwill <= 80));
+        Require(faction != null, "No faction fits the settlement");
         var settlement = (Settlement)WorldObjectMaker.MakeWorldObject(WorldObjectDefOf.Settlement);
         settlement.Tile = ReachableTile(Find.Maps.First().Tile, [], steps);
         settlement.SetFaction(faction);
@@ -75,12 +83,30 @@ public static partial class Actions
         Emit("settlement_placed", new { tile = settlement.Tile.tileId, faction = faction.def.defName });
     }
 
+    /// <summary>Puts a site without enemies, a lump of ore, "steps" tiles from the colony, on every peer.</summary>
+    [DebugAction(Category, "Live: place site", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void PlaceSiteRequest()
+    {
+        PlaceSite(Int(Request(), "steps", 3));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void PlaceSite(int steps)
+    {
+        RequireSynchronized("Making a site must be synchronized");
+        var site = SiteMaker.MakeSite(DefDatabase<SitePartDef>.GetNamed("PreciousLump"), ReachableTile(Find.Maps.First().Tile, [], steps), null);
+        site.customLabel = SettlementName;
+        Find.WorldObjects.Add(site);
+        Emit("site_placed", new { tile = site.Tile.tileId });
+    }
+
     private static void ClearSettlement()
     {
         SettlementOfCase?.Destroy();
+        SiteOfCase?.Destroy();
     }
 
-    // "to" is a tile "steps" away, "camp" or "settlement". The button starts a targeter on the world map, whose click hands
+    // "to" is a tile "steps" away, "camp", "settlement" or "site". The button starts a targeter on the world map, whose click hands
     // the button's owner the target and what to do there: the option with the label of "option", or the first.
     private static object Fly(int steps, string to, string option)
     {
@@ -101,6 +127,7 @@ public static partial class Actions
         {
             "camp" => new GlobalTargetInfo(Find.WorldObjects.AllWorldObjects.Single(o => o.def == WorldObjectDefOf.Camp)),
             CaseSettlement => new GlobalTargetInfo(SettlementOfCase),
+            CaseSite => new GlobalTargetInfo(SiteOfCase),
             _ => new GlobalTargetInfo(ReachableTile(Find.Maps.First().Tile, [], steps)),
         };
         var options = ((IEnumerable)Call(launcher, "OptionsAt", goal)).Cast<object>().ToList();
@@ -154,6 +181,27 @@ public static partial class Actions
             item.AdjustTo(1);
             SyncFieldUtil.FieldWatchPostfix();
             return item.ThingDef.defName;
+        }
+        finally
+        {
+            MpTradeSession.SetTradeSession(null);
+        }
+    }
+
+    // All of a def that the caravan carries, chosen like in the trade window once it shows gifts.
+    private static void GiveAll(string def)
+    {
+        var session = MP.WorldComp.trading.Single();
+        Require(session.giftMode, "The trade window does not show gifts");
+        MpTradeSession.SetTradeSession(session);
+        try
+        {
+            var item = session.deal.AllTradeables.Single(t => t.ThingDef?.defName == def);
+            var count = item.CountHeldBy(Transactor.Colony);
+            SyncFieldUtil.FieldWatchPrefix();
+            SyncFields.SyncTradeableCount.Watch(new MpTransferableReference(session, item));
+            item.AdjustTo(item.PositiveCountDirection == TransferablePositiveCountDirection.Destination ? count : -count);
+            SyncFieldUtil.FieldWatchPostfix();
         }
         finally
         {

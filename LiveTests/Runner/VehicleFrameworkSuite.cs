@@ -115,8 +115,13 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
                 AttackEdgeAsync),
             new("VF38", "Client flies to a friendly settlement to trade and buys one thing; both peers have the same trade, cargo, silver and stock",
                 TradeAsync),
+            new("VF40", "Client flies to visit a friendly settlement, then gives it all their gold as a gift; both peers have the same goodwill and cargo",
+                VisitAndGiveAsync),
+            new("VF41", "Client flies to a site and lands at its edge; its map opens and the vehicle lands alike on both peers", LandAtSiteAsync),
             new("VF36", "Client has a boat fish, and stop; both peers have the same catch at the same tick, and none after the stop", FishAsync),
             new("VF37", "A fishing boat that only the client has selected loses its crew; it stops on both peers", FishWithoutCrewAsync),
+            // After the cases on the world map: it leaves the world's date ahead of the maps'.
+            new("VF42", "A new day changes what the world costs vehicles; both peers have the new costs at the same tick", DayChangeAsync),
             // Last: a failure would leave the damage changed.
             new("VF18", "Client doubles ranged damage in the mod's settings; a hit costs both peers' vehicles twice as much, until a reset",
                 DamageSettingAsync),
@@ -209,12 +214,12 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
         await UseAsync("drive", new JsonObject { ["dx"] = 7 });
         // The mod forgets what is queued before the first drive has its path, also in single player: queue on the way.
         var start = Coordinates(before);
-        await RunAsync(v => Coordinates(v)[0] > start[0]);
-        var driving = await PeersAsync(v => (string?)v["job"] == "Goto");
+        await RunUntilStoppedAsync("vehicle at", new JsonObject { ["x"] = start[0] + 1 });
+        var driving = await PeersAsync(v => (bool)v["moving"]! && Coordinates(v)[0] < start[0] + 7);
         await UseAsync("drive", new JsonObject { ["dx"] = start[0] - 7 - Coordinates(driving)[0], ["queue"] = true });
         var queued = await PeersAsync(v => (int)v["queued_moves"]! == 1);
         // Towards the first stop, which a second order that replaced the first would never do, then on to the second.
-        await RunAsync(v => Coordinates(v)[0] >= start[0] + 5);
+        await RunUntilStoppedAsync("vehicle at", new JsonObject { ["x"] = start[0] + 5 });
         await RunToAsync(before, -7, 0);
         await RunForAsync(120);
         var after = await PeersAsync();
@@ -228,8 +233,8 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
         var before = await PeersAsync();
         await StartEngineAsync();
         await UseAsync("drive", new JsonObject { ["dx"] = 12 });
-        await RunAsync(v => (bool)v["moving"]! && Cell(v) != Cell(before));
-        var moving = await PeersAsync(v => (bool)v["moving"]!);
+        await RunUntilStoppedAsync("vehicle at", new JsonObject { ["x"] = Coordinates(before)[0] + 1 });
+        var moving = await PeersAsync(v => (bool)v["moving"]! && Cell(v) != CellFrom(before, 12, 0));
         await UseAsync("engine");
         await RunAsync(v => !(bool)v["moving"]!);
         var stopped = await PeersAsync();
@@ -474,7 +479,7 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
         await UseWorldAsync("go", new JsonObject { ["steps"] = 2 });
         var ordered = await WorldAsync(w => (bool)Caravan(w)!["moving"]!);
         var goal = (int)Caravan(ordered)!["destination"]!;
-        await RunWorldAsync(w => Tile(w) != Tile(before));
+        await RunUntilStoppedAsync("vehicle caravan left", new JsonObject { ["tile"] = Tile(before) }, "Superfast");
         await UseWorldAsync("pause");
         var paused = await WorldAsync(w => (bool)Caravan(w)!["paused"]!);
         await RunWorldAsync(_ => false, ticks: 300);
@@ -526,7 +531,7 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
         await ChooseRouteAsync();
         await SendAsync();
         var sent = await WorldAsync(w => w["forming"]!.AsArray().Count == 0);
-        await RunWorldAsync(w => Caravan(w) is not null);
+        await RunUntilStoppedAsync("vehicle caravan", speed: "Superfast");
         var formed = await WorldAsync();
         await RunWorldAsync(w => Tile(w) != Tile(formed) || !(bool)Caravan(w)!["moving"]!);
         var after = await WorldAsync();
@@ -565,7 +570,7 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
         var windows = await HostWindowsAsync();
         await UseWorldAsync("launch", new JsonObject { ["steps"] = 5 });
         var launched = await WorldAsync(w => !(bool)w["flyer_on_map"]!);
-        await RunWorldAsync(w => w["flying"]!.AsArray().Count == 1, "Normal");
+        await RunUntilStoppedAsync("flying");
         var flying = await WorldAsync();
         var windowsAfter = await HostWindowsAsync();
         // The window of another vehicle on the map: the client's count and accept reach its own cargo.
@@ -709,7 +714,7 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
         layout["flyer_cargo"] = new JsonObject { [Steel] = 30, [Wood] = 20 };
         await LayOutAsync(layout);
         await UseWorldAsync("launch", new JsonObject { ["steps"] = 14 });
-        await RunWorldAsync(w => w["flying"]!.AsArray().Count == 1, "Normal");
+        await RunUntilStoppedAsync("flying");
         var flying = await WorldAsync();
         await UseWorldAsync("drop in flight", new JsonObject { ["def"] = Steel, ["count"] = 10 });
         await WorldAsync(w => (int?)w["flying"]![0]!["vehicle"]!["cargo"]![Steel] == 20);
@@ -777,6 +782,60 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
         return Check((int?)cargo[bought] == 1 && (int)cargo[silver]! < 500 && Stock(after, bought) == Stock(trading, bought) - 1
                 && Stock(after, silver) == Stock(trading, silver) + 500 - (int)cargo[silver]!,
             $"The trade did not move one {bought} for silver", ("trading", trading), ("chosen", chosen), ("after", after));
+    }
+
+    // The mod's own order to fly there with gifts is only offered at settlements that are hostile and can be visited, and none
+    // is both. What is left is the button of the caravan that landed.
+    private async Task<JsonNode> VisitAndGiveAsync()
+    {
+        const string gold = "Gold";
+        var layout = Flying();
+        layout["flyer_cargo"] = new JsonObject { [gold] = 50, [Wood] = 20 };
+        await LayOutAsync(layout);
+        await host.RequestAsync("place settlement", "settlement_placed", new JsonObject { ["steps"] = 3, ["friendly"] = true }, ct);
+        var before = await WorldAsync(w => w["goodwill"] is not null);
+        await UseWorldAsync("launch", new JsonObject { ["to"] = "settlement", ["option"] = "VisitSettlement" });
+        await RunUntilStoppedAsync("vehicle caravan", speed: "Superfast");
+        var visiting = await WorldAsync(w => Tile(w) == (int)w["settlement_tile"]! && w["trades"]!.AsArray().Count == 0);
+        await UseWorldAsync("trade");
+        await WorldAsync(w => w["trades"]!.AsArray().Count == 1);
+        await UseWorldAsync("gift mode");
+        await WorldAsync(w => (bool)w["trades"]![0]!["gifts"]!);
+        await UseWorldAsync("give", new JsonObject { ["def"] = gold });
+        var chosen = await WorldAsync(w => w["trades"]![0]!["chosen"]!.AsArray().Count == 1);
+        await UseWorldAsync("accept trade");
+        var after = await WorldAsync(w => w["trades"]!.AsArray().Count == 0);
+        var cargo = Caravan(after)!["vehicles"]![0]!["cargo"]!;
+        return Check(cargo[gold] is null && (int?)cargo[Wood] == 20 && (int)after["goodwill"]! > (int)before["goodwill"]!
+                && (int)visiting["goodwill"]! == (int)before["goodwill"]!,
+            "The gift did not turn the gold into goodwill", ("before", before), ("visiting", visiting), ("chosen", chosen), ("after", after));
+    }
+
+    private async Task<JsonNode> LandAtSiteAsync()
+    {
+        await LayOutAsync(Flying());
+        await host.RequestAsync("place site", "site_placed", new JsonObject { ["steps"] = 3 }, ct);
+        var before = await WorldAsync(w => (bool)w["flyer_on_map"]!);
+        await UseWorldAsync("launch", new JsonObject { ["to"] = "site", ["option"] = "VF_LandVehicleEdge" });
+        await WorldAsync(w => !(bool)w["flyer_on_map"]!);
+        await RunUntilStoppedAsync("flyer on another map", speed: "Superfast");
+        var after = await WorldAsync();
+        return Check((int)after["maps"]! == (int)before["maps"]! + 1 && (string?)after["flyer_at"] != (string?)before["flyer_at"],
+            "The vehicle did not land at the site", ("before", before), ("after", after));
+    }
+
+    private async Task<JsonNode> DayChangeAsync()
+    {
+        await LayOutAsync([]);
+        var costs = new JsonObject { ["vehicle_world_costs"] = true };
+        await host.RequestAsync("approach midnight", "approached_midnight", [], ct);
+        await WaitPeersAsync(costs, [], r => Changes(r).Count == 0);
+        // Well past the change, so that costs which come late on one peer are there too.
+        await RunUntilStoppedAsync("ticks", new JsonObject { ["count"] = 600 });
+        var after = (await WaitPeersAsync(costs, []))[0];
+        return Check(Changes(after).Count == 1, "The costs did not change once", ("after", after));
+
+        static JsonArray Changes(JsonObject report) => report["state"]!["vehicle_world_costs"]!.AsArray();
     }
 
     private async Task<JsonNode> FishAsync()
@@ -994,9 +1053,9 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
         return World(pair[0]);
     }
 
-    // Hours of travel, so at the game's highest speed, unless a step is over quickly.
-    private Task RunWorldAsync(Func<JsonObject, bool> condition, string speed = "Superfast", int? ticks = null) =>
-        RunFastAsync(WorldRequest(), r => condition(r["vehicle_world"]!.AsObject()), speed, ticks);
+    // Hours of travel, so at the game's highest speed.
+    private Task RunWorldAsync(Func<JsonObject, bool> condition, int? ticks = null) =>
+        RunFastAsync(WorldRequest(), r => condition(r["vehicle_world"]!.AsObject()), "Superfast", ticks);
 
     // Until the condition holds on the host, or for that many ticks.
     private async Task RunFastAsync(JsonObject request, Func<JsonNode, bool> condition, string speed, int? ticks)

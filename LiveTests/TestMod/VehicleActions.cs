@@ -50,6 +50,12 @@ public static partial class Actions
         StateGroups["vehicle"] = _ => VehicleState();
         StateGroups["vehicle_windows"] = _ => VehicleWindowState();
         RegisterVehicleWorld();
+        RegisterVehicleCosts();
+        StopConditions["vehicle at"] = request =>
+        {
+            var x = Int(request, "x", 0);
+            return () => NamedThing(Vehicle) is { Spawned: true } vehicle && vehicle.Position.x >= x;
+        };
         // Patched before anything calls them, so that no caller can have them inlined.
         GuiHarmony.Patch(AccessTools.Method("Vehicles.Dialog_LoadCargo:BottomButtons"),
             prefix: new HarmonyMethod(typeof(Actions), nameof(AcceptOnceAsked)));
@@ -92,6 +98,8 @@ public static partial class Actions
         var layout = json.RootElement;
         var map = Find.Maps.First();
 
+        stopWhen = null;
+        worldCostLog = null;
         // An earlier case that failed may have left a window's session behind, or a caravan that is still forming.
         var sessions = map.MpComp().sessionManager;
         foreach (var session in sessions.AllSessions.Where(s => s.GetType().Name is "LoadVehicleCargoSession" or "CaravanFormingSession").ToList())
@@ -512,7 +520,6 @@ public static partial class Actions
         Call(targeter, "StopTargeting");
     }
 
-    // The painter's apply button, with one colour for all three of the vehicle's.
     // A pond for a boat, with "fish" of that def in it: an ordinary item will do. The mod leaves fishing off unless something
     // registers fish, so it is on from then. Without a def, the pond of an earlier case is dry land again.
     private static void LayWater(Map map, IntVec3 center, string fish)
@@ -546,6 +553,7 @@ public static partial class Actions
         }
     }
 
+    // The painter's apply button, with one colour for all three of the vehicle's.
     private static void Paint(Pawn vehicle, Color color)
     {
         Call(vehicle, "ChangeColor");

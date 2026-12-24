@@ -19,6 +19,7 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(RemoveAll));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(PlaceBlueprintNamed));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(PickUpAndDeliver));
+        RegisterRunUntil();
         RegisterFixtures();
         RegisterReplaceStuff();
         RegisterDefensivePositions();

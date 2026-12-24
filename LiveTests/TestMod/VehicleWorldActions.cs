@@ -31,6 +31,15 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(VehicleToWorld));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(VehicleCamp));
         RegisterVehicleFlight();
+        StopConditions["vehicle caravan"] = _ => () => VehicleCaravans.Any();
+        StopConditions["vehicle caravan left"] = request =>
+        {
+            var tile = Int(request, "tile", -1);
+            return () => VehicleCaravans.Any(c => c.Tile.tileId != tile);
+        };
+        StopConditions["flying"] = _ => () => Find.WorldObjects.AllWorldObjects.Any(o => o.GetType().Name == "AerialVehicleInFlight");
+        StopConditions["flyer on another map"] = _ => () =>
+            NamedThing(Flyer) is { Spawned: true } flyer && flyer.Map != Find.Maps.First();
         StateGroups["vehicle_world"] = _ => VehicleWorldState();
         StateGroups["form_window"] = _ => FormWindowState();
         StateGroups["vehicle_settings_file"] = _ => VehicleSettingsFile();
@@ -187,10 +196,11 @@ public static partial class Actions
     /// cancelling), "vehicle row" (a click on the checkbox of "vehicle" in the window), "route" (the change route button, a
     /// tile "steps" away, the choose button), "send" (the window's button, and yes to its warnings), "leave now" and "cancel
     /// forming" (the vehicle's buttons while its caravan gathers), "launch" (the flying vehicle's button, also in the air: "to"
-    /// a tile "steps" away, the "camp" or the "settlement", with "option" the key of what to do there or the first it can),
+    /// a tile "steps" away, the "camp", the "settlement" or the "site", with "option" the key of what to do there or the first it can),
     /// "land" (chooses the vehicle that waits over a map), "landing place" (the click on the map that follows it, or a landing
     /// on an open map), "drop in flight" ("count" of "def" from its items tab, or all), "buy" (one of the cheapest thing in the
-    /// open trade), "accept trade" and "save colour" (into the painter's palette).
+    /// open trade), "trade" (the caravan's button at a settlement), "gift mode" (the trade window's button), "give" (all of "def"
+    /// that the caravan carries), "accept trade" and "save colour" (into the painter's palette).
     /// </summary>
     [DebugAction(Category, "Live: use vehicle world", allowedGameStates = AllowedGameStates.PlayingOnMap)]
     public static void UseVehicleWorld()
@@ -282,6 +292,15 @@ public static partial class Actions
             case "buy":
                 done = BuyOne();
                 break;
+            case "trade":
+                PressCaravan("CommandTrade");
+                break;
+            case "gift mode":
+                MP.WorldComp.trading.Single().ToggleGiftMode();
+                break;
+            case "give":
+                GiveAll(Str(request, "def"));
+                break;
             case "accept trade":
                 MP.WorldComp.trading.Single().TryExecute();
                 break;
@@ -298,9 +317,11 @@ public static partial class Actions
         Emit("vehicle_world_used", new { action, done });
     }
 
+    private static IEnumerable<Caravan> VehicleCaravans => Find.WorldObjects.Caravans.Where(c => c.GetType().Name == "VehicleCaravan");
+
     private static Caravan VehicleCaravanInWorld()
     {
-        var caravan = Find.WorldObjects.Caravans.FirstOrDefault(c => c.GetType().Name == "VehicleCaravan");
+        var caravan = VehicleCaravans.FirstOrDefault();
         Require(caravan != null, "No vehicle caravan is in the world");
         return caravan;
     }
@@ -548,6 +569,8 @@ public static partial class Actions
             road_cost = RoadCost(),
             trades = TradeStates(),
             settlement_stock = SettlementStock(),
+            settlement_tile = SettlementOfCase?.Tile.tileId,
+            goodwill = SettlementOfCase?.Faction.PlayerGoodwill,
             forming = session.Where(s => s.GetType().Name == "CaravanFormingSession").Select(s => new
             {
                 destination = ((PlanetTile)ReadPath(s, "destinationTile")).tileId,
