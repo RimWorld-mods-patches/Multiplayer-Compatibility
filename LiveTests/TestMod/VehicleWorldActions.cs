@@ -458,6 +458,11 @@ public static partial class Actions
     // The first empty tile that many steps away which all the vehicles can drive to.
     private static PlanetTile ReachableTile(PlanetTile from, List<Def> vehicles, int steps)
     {
+        return ReachableTiles(from, vehicles, steps)[0];
+    }
+
+    private static List<PlanetTile> ReachableTiles(PlanetTile from, List<Def> vehicles, int steps)
+    {
         var grid = AccessTools.Property("Vehicles.World.WorldVehiclePathGrid:Instance").GetValue(null);
         var reachability = AccessTools.Field(grid.GetType(), "reachability").GetValue(grid);
         var passable = AccessTools.Method(grid.GetType(), "Passable");
@@ -481,7 +486,7 @@ public static partial class Actions
         var found = edge.Where(t => !Find.WorldObjects.AnyWorldObjectAt(t)
             && vehicles.All(v => (bool)canReach.Invoke(reachability, [v, from, t]))).ToList();
         Require(found.Count > 0, $"No tile {steps} steps from {from} can be reached");
-        return found[0];
+        return found;
     }
 
     private static Window WindowNamed(string type)

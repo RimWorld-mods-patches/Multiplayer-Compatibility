@@ -76,7 +76,7 @@ public static partial class Actions
             && (!friendly || f.PlayerGoodwill <= 80));
         Require(faction != null, "No faction fits the settlement");
         var settlement = (Settlement)WorldObjectMaker.MakeWorldObject(WorldObjectDefOf.Settlement);
-        settlement.Tile = ReachableTile(Find.Maps.First().Tile, [], steps);
+        settlement.Tile = TileToLandOn(steps);
         settlement.SetFaction(faction);
         settlement.Name = SettlementName;
         Find.WorldObjects.Add(settlement);
@@ -94,10 +94,16 @@ public static partial class Actions
     public static void PlaceSite(int steps)
     {
         RequireSynchronized("Making a site must be synchronized");
-        var site = SiteMaker.MakeSite(DefDatabase<SitePartDef>.GetNamed("PreciousLump"), ReachableTile(Find.Maps.First().Tile, [], steps), null);
+        var site = SiteMaker.MakeSite(DefDatabase<SitePartDef>.GetNamed("PreciousLump"), TileToLandOn(steps), null);
         site.customLabel = SettlementName;
         Find.WorldObjects.Add(site);
         Emit("site_placed", new { tile = site.Tile.tileId });
+    }
+
+    // The flattest one: the mod may land a vehicle at a map's edge under a roof, whose fall can destroy it.
+    private static PlanetTile TileToLandOn(int steps)
+    {
+        return ReachableTiles(Find.Maps.First().Tile, [], steps).OrderBy(t => Find.WorldGrid[t].hilliness).First();
     }
 
     private static void ClearSettlement()
