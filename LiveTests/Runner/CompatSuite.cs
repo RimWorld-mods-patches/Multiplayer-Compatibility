@@ -52,9 +52,12 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
 
     /// <summary>
     /// Whether the host syncs its mod settings at the join, and how the client answers when its own differ (see
-    /// <see cref="MultiplayerSuite.Connect(ConfigSync)"/>). The join case's evidence holds the comparison.
+    /// <see cref="MultiplayerSuite.Connect"/>). The join case's evidence holds the comparison.
     /// </summary>
     protected virtual ConfigSync JoinConfigs => ConfigSync.Off;
+
+    /// <summary>Whether the game holds several colonies; the client then joins as a spectator.</summary>
+    protected virtual bool Multifaction => false;
 
     /// <summary>Window types whose open count each peer reports, and the peers must agree on.</summary>
     protected virtual string[] Windows => [];
@@ -65,7 +68,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     private List<ModCase> AllCases => modCases ??= CheckIds(
     [
         new($"{Prefix}-join", JoinConfigs == ConfigSync.Off ? "Host and direct join" : $"Host and direct join, config sync: {JoinConfigs}",
-            () => Connect(JoinConfigs)),
+            () => Connect(JoinConfigs, Multifaction)),
         new($"{Prefix}-compat", "Multiplayer Compatibility initializes on both peers", CompatInitialized),
         .. ModCases(),
     ]);
