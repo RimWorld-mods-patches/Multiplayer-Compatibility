@@ -680,6 +680,15 @@ namespace Multiplayer.Compat
                 MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(AerialVehicleArrivalModeWorker_TargetedDrop), nameof(AerialVehicleArrivalModeWorker_TargetedDrop.VehicleArrived)),
                     prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreTargetedDropVehicleArrival)));
 
+                // The other two ways to land look for a free cell on the map that this player is viewing, instead of the one the
+                // vehicle lands on. Players who view different maps would get different cells.
+                foreach (var worker in new[] { typeof(AerialVehicleArrivalModeWorker_EdgeDrop), typeof(AerialVehicleArrivalModeWorker_CenterDrop) })
+                {
+                    MpCompat.harmony.Patch(AccessTools.DeclaredMethod(worker, nameof(AerialVehicleArrivalModeWorker.VehicleArrived)),
+                        prefix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreFindLandingCell)),
+                        finalizer: new HarmonyMethod(typeof(VehicleFramework), nameof(PostFindLandingCell)));
+                }
+
                 // Prevent the map from being removed if the landing session is active
                 MpCompat.harmony.Patch(AccessTools.DeclaredPropertyGetter(typeof(MapPawns), nameof(MapPawns.AnyPawnBlockingMapRemoval)),
                     postfix: new HarmonyMethod(typeof(VehicleFramework), nameof(PreventMapRemovalForLandingSessions)) { after = ["SmashPhil.VehicleFramework"] });
@@ -2202,6 +2211,27 @@ namespace Multiplayer.Compat
             // this ourselves with the session we've made.
             FlyingVehicleTargetedLandingSession.HandleTargetedVehicleArrival(vehicle, map);
             return false;
+        }
+
+        // Sets the field and not the property, which would also switch what the player sees.
+        private static void PreFindLandingCell(Map map, out sbyte? __state)
+        {
+            __state = null;
+            if (!MP.IsInMultiplayer)
+            {
+                return;
+            }
+
+            __state = Current.Game.currentMapIndex;
+            Current.Game.currentMapIndex = (sbyte)map.Index;
+        }
+
+        private static void PostFindLandingCell(sbyte? __state)
+        {
+            if (__state is { } viewed)
+            {
+                Current.Game.currentMapIndex = viewed;
+            }
         }
 
         #endregion

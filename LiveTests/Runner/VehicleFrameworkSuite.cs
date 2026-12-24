@@ -120,6 +120,8 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
             new("VF40", "Client flies to visit a friendly settlement, then gives it all their gold as a gift; both peers have the same goodwill and cargo",
                 VisitAndGiveAsync),
             new("VF41", "Client flies to a site and lands at its edge; its map opens and the vehicle lands alike on both peers", LandAtSiteAsync),
+            new("VF43", "Client flies to a site and views another map than the host; the vehicle lands at the same cell on both peers",
+                LandWhileViewingAnotherMapAsync),
             new("VF36", "Client has a boat fish, and stop; both peers have the same catch at the same tick, and none after the stop", FishAsync),
             new("VF37", "A fishing boat that only the client has selected loses its crew; it stops on both peers", FishWithoutCrewAsync),
             // After the cases on the world map: it leaves the world's date ahead of the maps'.
@@ -828,6 +830,45 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
             "The vehicle did not land at the site", ("before", before), ("after", after));
     }
 
+    // The mod's search for a landing cell looked at the map the player views. The client views one whose edge is blocked.
+    private async Task<JsonNode> LandWhileViewingAnotherMapAsync()
+    {
+        var layout = Flying();
+        layout["fuel"] = Tank;
+        layout["seated"] = new JsonObject { ["driver"] = "driver" };
+        await LayOutAsync(layout);
+        await VehicleToWorldAsync();
+        await WorldAsync(w => Caravan(w) is not null);
+        await host.RequestAsync("vehicle camp", "vehicle_camped", [], ct, 180);
+        await host.RequestAsync("block camp edge", "camp_edge_blocked", [], ct, 60);
+        await host.RequestAsync("place site", "site_placed", new JsonObject { ["steps"] = 3 }, ct);
+        var before = await WorldAsync(w => (bool)w["flyer_on_map"]!);
+        await UseWorldAsync("launch", new JsonObject { ["to"] = "site", ["option"] = "VF_LandVehicleEdge" });
+        await WorldAsync(w => !(bool)w["flyer_on_map"]!);
+        await client.RequestAsync("look at camp", "looking_at_camp", [], ct);
+        var viewed = await ViewedMapsAsync();
+        await RunUntilStoppedAsync("new map", speed: "Superfast");
+        await RunUntilStoppedAsync("flyer on another map", speed: "Superfast");
+        var after = await WorldAsync();
+        var viewedAfter = await ViewedMapsAsync();
+        return Check((int)after["maps"]! == (int)before["maps"]! + 1 && (string?)after["flyer_at"] != (string?)before["flyer_at"]
+                && (int)after["waiting_to_land"]! == 0 && (int)viewed[0]! != (int)viewed[1]! && JsonNode.DeepEquals(viewed, viewedAfter),
+            "The vehicle did not land at the site while the players viewed different maps",
+            ("before", before), ("after", after), ("viewed", viewed), ("viewed_after", viewedAfter));
+    }
+
+    // The tile of the map that the host views, then the client's.
+    private async Task<JsonArray> ViewedMapsAsync()
+    {
+        var viewed = new JsonArray();
+        foreach (var peer in new[] { host, client })
+        {
+            viewed.Add((await peer.RequestAsync("state", "state", new JsonObject { ["viewed_map"] = true }, ct))["viewed_map"]!.DeepClone());
+        }
+
+        return viewed;
+    }
+
     private async Task<JsonNode> DayChangeAsync()
     {
         await LayOutAsync([]);
@@ -1015,8 +1056,11 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
     // Each player's own window.
     private async Task<JsonNode> FormWindowAsync(Peer peer)
     {
-        var report = await peer.RequestAsync("state", "state", new JsonObject { ["form_window"] = true }, ct);
-        return report["form_window"]!.DeepClone();
+        // The window opens a moment after the click.
+        JsonNode? window = null;
+        await Until(async () => (window = (await peer.RequestAsync("state", "state", new JsonObject { ["form_window"] = true }, ct))["form_window"]) != null,
+            20, "The caravan window did not open");
+        return window!.DeepClone();
     }
 
     private async Task ClearLogAsync()

@@ -127,9 +127,10 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
   solar output. The nuclear plant, whose two settings sync the same way, has no case.
 - `vehicle-framework` (RIMW-154) uses the vehicles of Vanilla Vehicles Expanded, which the runner downloads with the
   mod: fuel, crew, driving, cargo, the turret, paint, roads, vehicle caravans, three of the settings, what the world costs
-  vehicles on a new day, and flying, also to trade, visit, attack and land at a site. The mod's
-  release build has fishing switched off, so the fishing cases switch it on themselves. Garage doors are RIMW-158, the
-  settings of single vehicles RIMW-253. Upgrades have no case, as no vehicle of either mod has any.
+  vehicles on a new day, and flying, also to trade, visit, attack and land at a site, and while the players view
+  different maps. The mod's release build has fishing switched off, so the fishing cases switch it on themselves.
+  Garage doors are RIMW-158, the settings of single vehicles RIMW-253. Upgrades have no case, as no vehicle of either
+  mod has any.
 - `common-sense-rpg-inventory` tests the unload controls with both mods active. In `mod-settings` (RIMW-31),
   Common Sense's SET10a and SET10b are blocked because the test meals already stay apart in vanilla.
 - Both game windows must be visible for the GUI cases in `vanilla-furniture-expanded`, `vanilla-hair-expanded`,

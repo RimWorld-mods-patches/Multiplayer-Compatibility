@@ -30,6 +30,7 @@ public static partial class Actions
     {
         Sync.RegisterSyncMethod(typeof(Actions), nameof(VehicleToWorld));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(VehicleCamp));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(BlockCampEdge));
         RegisterVehicleFlight();
         StopConditions["vehicle caravan"] = _ => () => VehicleCaravans.Any();
         StopConditions["vehicle caravan left"] = request =>
@@ -47,6 +48,7 @@ public static partial class Actions
             NamedThing(Flyer) is { Spawned: true } flyer && flyer.Map != Find.Maps.First();
         StateGroups["vehicle_world"] = _ => VehicleWorldState();
         StateGroups["form_window"] = _ => FormWindowState();
+        StateGroups["viewed_map"] = _ => Find.CurrentMap?.Tile.tileId;
         StateGroups["vehicle_settings_file"] = _ => VehicleSettingsFile();
         GuiHarmony.Patch(AccessTools.Method("Vehicles.World.TransferableVehicleWidget:DrawCard"),
             prefix: new HarmonyMethod(typeof(Actions), nameof(ClickVehicleRow)) { priority = Priority.First },
@@ -180,6 +182,41 @@ public static partial class Actions
         }
 
         Emit("vehicle_camped", new { tile = map.Tile.tileId });
+    }
+
+    /// <summary>
+    /// Puts rock on every cell of the camp where the flying vehicle could land at the map's edge, on every peer. A search for
+    /// such a cell then goes differently here than on any other map.
+    /// </summary>
+    [DebugAction(Category, "Live: block camp edge", allowedGameStates = AllowedGameStates.Playing)]
+    public static void BlockCampEdgeRequest()
+    {
+        BlockCampEdge();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void BlockCampEdge()
+    {
+        RequireSynchronized("Placing rock must be synchronized");
+        var map = CampMap;
+        var size = NamedThing(Flyer).def.size;
+        foreach (var cell in CellRect.WholeMap(map).ContractedBy(System.Math.Max(size.x, size.z)).EdgeCells.Where(c => !c.Impassable(map)).ToList())
+        {
+            GenSpawn.Spawn(ThingDefOf.Granite, cell, map);
+        }
+
+        Emit("camp_edge_blocked", new { tile = map.Tile.tileId });
+    }
+
+    private static Map CampMap => Find.Maps.Single(m => m.Parent.def == WorldObjectDefOf.Camp);
+
+    /// <summary>This player looks at the camp.</summary>
+    [DebugAction(Category, "Live: look at camp", allowedGameStates = AllowedGameStates.Playing)]
+    public static void LookAtCamp()
+    {
+        Current.Game.CurrentMap = CampMap;
+        CameraJumper.TryHideWorld();
+        Emit("looking_at_camp", new { tile = CampMap.Tile.tileId });
     }
 
     /// <summary>This player looks at the colony again: a map that closes leaves them with the world, where a case can't go on.</summary>
