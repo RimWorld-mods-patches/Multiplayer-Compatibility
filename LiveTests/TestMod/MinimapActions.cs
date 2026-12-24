@@ -138,7 +138,8 @@ public static partial class Actions
     /// <summary>
     /// Uses the minimap on this peer like a player. "action" is "toggle" (its button in the corner, by its key),
     /// "locator" (the button in its window, which is set directly, not clicked), "ping" (the window's ping button, then a
-    /// click on the map) or "ping key" (the key, with the mouse over the map). The pings go "dx" and "dz" from the centre of the map in view.
+    /// click on the map) or "ping key" (the key, with the mouse over the map). The pings go "dx" and "dz" from the
+    /// centre of the map in view.
     /// </summary>
     [DebugAction(Category, "Live: use minimap", allowedGameStates = AllowedGameStates.PlayingOnMap)]
     public static void UseMinimap()
