@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-301: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Dubs Mint Minimap: a player's own window over the map. Compat registers its ping with Multiplayer, so every player sees
 /// it; the window, its settings and its alerts stay each player's own.
