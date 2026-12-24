@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-305: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Pick Up And Haul: a colonist takes several stacks into its inventory and unloads them at a stockpile, instead of
 /// carrying one stack at a time. Three things in it could split the peers. Its haul menu reads the map's shared list of

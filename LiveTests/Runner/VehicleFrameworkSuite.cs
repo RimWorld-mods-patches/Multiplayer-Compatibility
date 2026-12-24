@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-318: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Vehicle Framework, mostly with the Highwayman of Vanilla Vehicles Expanded: a driver's, a gunner's and a passenger's
 /// seat, a chemfuel tank, a cargo hold and a turret. That mod also supplies the flying vehicle, the boat and the turret

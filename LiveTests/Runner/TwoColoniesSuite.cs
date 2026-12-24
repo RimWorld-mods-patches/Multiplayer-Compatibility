@@ -3,6 +3,8 @@ using System.Xml.Linq;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-314: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Two colonies in one game, each with its own map, pawns and player: the host's, colony A, and one the client founds
 /// after it joined, colony B. Compat keeps a mod's settings for each colony, so a pawn works by its own colony's on any

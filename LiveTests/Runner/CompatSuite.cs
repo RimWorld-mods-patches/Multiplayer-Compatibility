@@ -394,6 +394,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         await peer.RequestAsync("gizmo option", "gizmo_option", request, ct);
     }
 
+    // TODO RIMW-295: suites move to RunUntilStoppedAsync, which waits and pauses in one request.
     /// <summary>
     /// Runs the game at normal speed until the condition holds on the host's state report, then pauses. The peers are
     /// compared once paused, with WaitPeersAsync: while the game runs the client is a few ticks behind.
@@ -461,6 +462,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         return (tails, (int)(await host.SnapshotAsync(ct))["game_tick"]!);
     }
 
+    // TODO RIMW-295: suites move to RunUntilStoppedAsync, which waits and pauses in one request.
     /// <summary>
     /// Runs the game until each peer logs the worker's first ingredient search since the step that found ingredients
     /// and that the game tick or a command ran, not a player's interface, then pauses; a search a paused command runs
@@ -564,6 +566,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     protected Task Designate(Peer peer, string type, JsonObject? fields = null, string? at = null) =>
         peer.RequestAsync("designate", "designated", new JsonObject { ["type"] = type, ["fields"] = fields ?? [], ["at"] = at }, ct);
 
+    // TODO RIMW-295: suites move to RunUntilStoppedAsync, which waits and pauses in one request.
     /// <summary>Runs the game at normal speed until the condition holds on both peers, then pauses.</summary>
     protected async Task<JsonObject[]> RunUntil(Func<JsonObject, bool> condition, string[]? count = null, int timeoutSeconds = 120)
     {
@@ -578,6 +581,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         }
     }
 
+    // TODO RIMW-295: suites move to RunUntilStoppedAsync, which waits and pauses in one request.
     /// <summary>As RunUntil, with the condition on the named things' saved XML.</summary>
     protected Task<JsonObject[]> RunUntilThings(Func<Dictionary<string, XElement>, bool> condition, int timeoutSeconds = 120) =>
         RunUntil(i => condition(Saved(i)), timeoutSeconds: timeoutSeconds);

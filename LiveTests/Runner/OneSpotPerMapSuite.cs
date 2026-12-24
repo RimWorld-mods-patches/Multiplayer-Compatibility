@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-304: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Trading Spot and Trade Ships Drop Spot allow one spot per map: a new spot's constructor destroys the old one. The
 /// constructor runs when a colonist finishes the frame, in the game tick on both peers, but looks for the old spot on

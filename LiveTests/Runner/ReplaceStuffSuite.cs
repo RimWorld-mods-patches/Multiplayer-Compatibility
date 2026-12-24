@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-307: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Replace Stuff: the replace designator's chosen stuff, blueprints over fog and rock, bridge cancels, and settings
 /// carried over to a replacement. Compat sends the replace designator's stuff with each designation, as Multiplayer

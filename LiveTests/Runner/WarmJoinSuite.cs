@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-323: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// The player's default mod list through a working day with the client leaving and joining again three times, at
 /// points drawn from a fixed seed: each join is a warm join, so the host saves and reloads and the client loads the join

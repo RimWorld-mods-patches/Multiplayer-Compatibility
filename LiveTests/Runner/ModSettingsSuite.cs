@@ -3,6 +3,8 @@ using System.Xml.Linq;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-303: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Mod settings that change the simulation. The client starts with settings of its own and takes the host's through
 /// Multiplayer's config sync at the join, so after its restart each setting's effect is equal on both peers (part a of
