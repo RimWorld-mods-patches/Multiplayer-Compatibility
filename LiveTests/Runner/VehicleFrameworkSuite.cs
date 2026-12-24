@@ -820,6 +820,8 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
         var before = await WorldAsync(w => (bool)w["flyer_on_map"]!);
         await UseWorldAsync("launch", new JsonObject { ["to"] = "site", ["option"] = "VF_LandVehicleEdge" });
         await WorldAsync(w => !(bool)w["flyer_on_map"]!);
+        await RunUntilStoppedAsync("new map", speed: "Superfast");
+        // The new map has a clock of its own, which starts paused.
         await RunUntilStoppedAsync("flyer on another map", speed: "Superfast");
         var after = await WorldAsync();
         return Check((int)after["maps"]! == (int)before["maps"]! + 1 && (string?)after["flyer_at"] != (string?)before["flyer_at"],

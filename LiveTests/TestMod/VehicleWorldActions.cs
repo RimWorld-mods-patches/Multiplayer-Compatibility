@@ -38,6 +38,11 @@ public static partial class Actions
             return () => VehicleCaravans.Any(c => c.Tile.tileId != tile);
         };
         StopConditions["flying"] = _ => () => Find.WorldObjects.AllWorldObjects.Any(o => o.GetType().Name == "AerialVehicleInFlight");
+        StopConditions["new map"] = _ =>
+        {
+            var maps = Find.Maps.Count;
+            return () => Find.Maps.Count > maps;
+        };
         StopConditions["flyer on another map"] = _ => () =>
             NamedThing(Flyer) is { Spawned: true } flyer && flyer.Map != Find.Maps.First();
         StateGroups["vehicle_world"] = _ => VehicleWorldState();
