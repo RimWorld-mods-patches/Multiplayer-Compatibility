@@ -366,7 +366,8 @@ public static partial class Actions
         var gizmo = FindGizmo(NamedThing(Str(request, "thing")), Str(request, "gizmo"), null);
         var options = gizmo.RightClickFloatMenuOptions.ToList();
         var key = Str(request, "option_key");
-        var option = options.FirstOrDefault(o => LabelMatches(key, o.Label));
+        // Allow Tool indents the labels of its options.
+        var option = options.FirstOrDefault(o => LabelMatches(key, o.Label.TrimStart()));
         Require(option?.action != null && !option.Disabled, $"{gizmo.GetType().Name} offers no option with key {key}; it offers: "
             + string.Join(", ", options.Select(o => $"\"{o.Label}\"")));
         option.Chosen(colonistOrdering: true, null);
