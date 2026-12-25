@@ -35,7 +35,7 @@ version, or from `--mod <dir>`, which needs neither Steam nor a subscription.
 ```sh
 multiplayer-compat-livetests --help
 multiplayer-compat-livetests --suite common-sense
-multiplayer-compat-livetests --suite allow-tool --mod <HugsLib 1.7 port> --mod <Allow Tool 1.7 port>
+multiplayer-compat-livetests --suite hugslib --mod <HugsLib 1.7 port>
 ```
 
 Some cases change a field while its gizmo or window draws, where compat watches it, in a real OnGUI event. RimWorld

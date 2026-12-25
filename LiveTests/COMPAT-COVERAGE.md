@@ -41,7 +41,7 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
 | 1 | [HugsLib](https://steamcommunity.com/sharedfiles/filedetails/?id=818773962) | 2,487,111 | no |  | [1.7 port, PR #118](https://github.com/UnlimitedHugs/RimworldHugsLib/pull/118) | `HugsLib.cs` | hugslib (load) | — |
 | 2 | [Vanilla Expanded Framework](https://steamcommunity.com/sharedfiles/filedetails/?id=2023507013) | 2,068,184 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaExpandedFramework) | `VanillaExpandedFramework.cs`, `VanillaExpandedFrameworkReferenced.cs` | vanilla-expanded-framework, vfe-factory | `2a9b2f0`, `b0c4aa0` |
 | 3 | [Pick Up And Haul](https://steamcommunity.com/sharedfiles/filedetails/?id=1279012058) | 1,760,159 | no |  | [GitHub](https://github.com/Mehni/PickUpAndHaul) | `PickupAndHaul.cs` | pick-up-and-haul | Suite RIMW-150 |
-| 4 | [Allow Tool](https://steamcommunity.com/sharedfiles/filedetails/?id=761421485) | 1,377,061 | no |  | [1.7 port, PR #66](https://github.com/UnlimitedHugs/RimworldAllowTool/pull/66) | `AllowTool.cs` | allow-tool | Extend RIMW-33, `738a5ab` |
+| 4 | [Allow Tool](https://steamcommunity.com/sharedfiles/filedetails/?id=761421485) | 1,377,061 | no |  | [1.7 port, PR #66](https://github.com/UnlimitedHugs/RimworldAllowTool/pull/66) | `AllowTool.cs` | allow-tool | Suite RIMW-33, `738a5ab` |
 | 5 | [Humanoid Alien Races](https://steamcommunity.com/sharedfiles/filedetails/?id=839005762) | 1,135,408 | yes |  | [GitHub](https://github.com/erdelf/AlienRaces) | `AlienRace.cs` | humanoid-alien-races (load) | — |
 | 6 | [Vanilla Furniture Expanded](https://steamcommunity.com/sharedfiles/filedetails/?id=1718190143) | 1,124,054 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaFurnitureExpanded) | `VanillaFurnitureExpanded.cs` | vanilla-furniture-expanded | — |
 | 7 | [Common Sense](https://steamcommunity.com/sharedfiles/filedetails/?id=1561769193) | 1,100,923 | yes |  | [GitHub](https://github.com/catgirlfighter/RimWorld_CommonSense) | `CommonSense.cs` | common-sense, common-sense-rpg-inventory | Extend RIMW-35, `408cb30`, `4db40fc` |
@@ -109,7 +109,8 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
 
 ### Builds and shared coverage
 
-- The HugsLib and Allow Tool suites use the linked 1.7 ports via `--mod`. QualityBuilder uses
+- The HugsLib suite uses the linked 1.7 port via `--mod`. `allow-tool` uses the installed Workshop copies of HugsLib and
+  Allow Tool with `AnyGameVersion`, as `default-mods` does; `--mod` still runs it on the 1.7 ports. QualityBuilder uses
   [pkp24's continuation](https://steamcommunity.com/sharedfiles/filedetails/?id=3512466087) with the
   original package ID. Simple sidearms uses the installed Workshop copy with `AnyGameVersion`.
 - Medical Tab's patch also handles [Medical Tab - Continued](https://steamcommunity.com/sharedfiles/filedetails/?id=3658588582).
@@ -121,6 +122,9 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
 - `pick-up-and-haul` (RIMW-150) targets the order of the map's list of things to haul, the unload order and the
   mod's settings. It uses the installed Workshop copy with `AnyGameVersion`. Hauling by animals and mechanoids
   has no case.
+- `allow-tool` (RIMW-33) covers one right-click menu option of each kind that compat treats differently, urgent hauling,
+  drafted hunting and strip mining. Strip mining leaves each player's own spacing in their copy of the world, which AT10
+  notes. Dragging an order over an area, and holding Shift or Ctrl, have no case (RIMW-263).
 - `vfe-farming` (RIMW-152) runs the sprinkler with the players on one map and on two, as only a player who views
   its map sees its water. The runner downloads Farming and the framework from the Workshop.
 - `vfe-power` (RIMW-153) covers the violence generator's button and two of the mod's settings, a corpse's fuel and the
