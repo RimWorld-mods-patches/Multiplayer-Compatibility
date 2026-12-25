@@ -29,6 +29,7 @@ public static partial class Actions
         RegisterColonies();
         RegisterPatients();
         RegisterHauling();
+        RegisterAllowTool();
         RegisterFarming();
         RegisterPower();
         RegisterTraits();
