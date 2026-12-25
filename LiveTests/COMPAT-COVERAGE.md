@@ -137,8 +137,8 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
   mod has any.
 - `vanilla-vehicles-expanded` (RIMW-158) covers the garage doors, also during a rejoin, the flamethrower that is loaded
   from the tank, and the refuelling pump. No 1.7 vehicle has the mod's fridge or smoke launcher and none of its wrecks can
-  be restored, so the test mod adds these to defs of its own choice. The handbrake setting has no effect on 1.7, as Vehicle
-  Framework takes the mod's handbrake away from every vehicle; VVE05 fails when that changes. The Ideology precepts about
+  be restored, so the test mod adds these to defs of its own choice. The handbrake setting is shared, but has no effect on
+  1.7, as Vehicle Framework takes the mod's handbrake away from every vehicle; VVE05 fails when that changes. The Ideology precepts about
   driving and the rocket launcher's smoke have no case.
 - `vanilla-traits-expanded` (RIMW-156) covers the traits that react to orders, enemies and the colony's animals, and
   unticking traits in the settings during a game. `vanilla-traits-expanded-colonies` has the cowards in a game with several

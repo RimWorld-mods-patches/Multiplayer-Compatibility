@@ -28,6 +28,27 @@ namespace Multiplayer.Compat
             MP.RegisterSyncMethod(type, "TryReload");
             // (Dev) reload to full
             MpCompat.RegisterLambdaMethod(type, nameof(ThingComp.CompGetGizmosExtra), 0).SetDebugOnly();
+
+            // Last, and without an exception when it is gone, so that the patches above are applied anyway.
+            ShareHandbrakeSetting(mod);
+        }
+
+        // Whether a hard brake damages the vehicle. On 1.7 Vehicle Framework takes the mod's handbrake away from every
+        // vehicle, so nothing reads this for now.
+        private static void ShareHandbrakeSetting(ModContentPack mod)
+        {
+            const string name = "handbrakeDealsDamage";
+            var modType = AccessTools.TypeByName("VanillaVehiclesExpanded.VanillaVehiclesExpandedMod");
+            var settings = AccessTools.TypeByName("VanillaVehiclesExpanded.VanillaVehiclesExpandedSettings");
+            var field = settings == null ? null : AccessTools.DeclaredField(settings, name);
+            if (modType == null || field is not { IsStatic: true } || field.FieldType != typeof(bool))
+            {
+                Log.Error($"MPCompat :: Vanilla Vehicles Expanded has no setting {name} any more, so it is not shared in multiplayer");
+                return;
+            }
+
+            SyncedModSettings.Register(mod, modType,
+                [new SyncedModSettings.Setting<bool>(name, AccessTools.StaticFieldRefAccess<bool>(field))]);
         }
     }
 }

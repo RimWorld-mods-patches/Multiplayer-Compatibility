@@ -60,7 +60,7 @@ internal sealed class VanillaVehiclesExpandedSuite : VehicleSuite
             new("VVE02", "Client opens and closes a powered garage door with its button; it moves at the same ticks on both peers", PoweredDoorAsync),
             new("VVE03", "Client cannot drive out of a closed garage, and can once the door is open; alike on both peers", DriveOutAsync),
             new("VVE04", "Client rejoins while one door opens and another is ordered open; both open on both peers", RejoinAsync),
-            new("VVE05", "Client brakes hard while the players' handbrake settings differ; the vehicle stops alike on both peers, and each player keeps their setting",
+            new("VVE05", "Client switches the handbrake's damage off; both games have it off, also after the client joins again, and the vehicle stops alike",
                 HandbrakeAsync),
             new("VVE06", "Client unloads the flamethrower into the tank, loads it from the tank and fires; both peers have the same fuel and shells",
                 FlamethrowerAsync),
@@ -180,50 +180,14 @@ internal sealed class VanillaVehiclesExpandedSuite : VehicleSuite
         static int OpensAt(JsonNode g) => (int)g["tick"]! + Left(g, powered, "opens_in");
     }
 
+    // The setting belongs to the game. On 1.7 it does nothing: Vehicle Framework has its own acceleration and handbrake,
+    // and takes the mod's away from every vehicle (its RemoveVVEAcceleration.xml).
     private async Task<JsonNode> HandbrakeAsync()
     {
-        JsonNode evidence;
-        try
-        {
-            var clientOff = await BrakeAsync(client);
-            await UseSettingsAsync(client, ModId, [(HandbrakeCheckbox, true)]);
-            var hostOff = await BrakeAsync(host);
-            evidence = Evidence(("client_off", clientOff), ("host_off", hostOff));
-        }
-        catch (CaseFailure)
-        {
-            try
-            {
-                await HandbrakesOnAsync();
-            }
-            catch (Exception e) when (e is not OperationCanceledException)
-            {
-                // The game may be gone; the case's own failure is the one to report.
-            }
-
-            throw;
-        }
-
-        await HandbrakesOnAsync();
-        return evidence;
-    }
-
-    // As the mod has it by default. The setting is in each player's file, so a later case would start with it.
-    private async Task HandbrakesOnAsync()
-    {
-        foreach (var peer in Peers)
-        {
-            await UseSettingsAsync(peer, ModId, [(HandbrakeCheckbox, true)]);
-        }
-    }
-
-    // One player has switched the damage off. On 1.7 the setting does nothing: Vehicle Framework has its own acceleration
-    // and handbrake, and takes the mod's away from every vehicle (its RemoveVVEAcceleration.xml).
-    private async Task<JsonNode> BrakeAsync(Peer off)
-    {
         await LayOutAsync(Crewed());
-        await UseSettingsAsync(off, ModId, [(HandbrakeCheckbox, false)]);
-        var chosen = await SettingsAsync();
+        await SettingAsync(true);
+        await UseSettingsAsync(client, ModId, [(HandbrakeCheckbox, false)]);
+        await SettingAsync(false);
         var start = await PeersAsync();
         await StartEngineAsync();
         await UseAsync("drive", new JsonObject { ["dx"] = 12 });
@@ -232,17 +196,56 @@ internal sealed class VanillaVehiclesExpandedSuite : VehicleSuite
         await UseAsync("engine");
         await RunUntilStoppedAsync("vehicle stopped", new JsonObject { ["within"] = 2000 });
         var (stopped, after) = (await PeersAsync(), await WarningsAsync());
-        var kept = await SettingsAsync();
         if (after != warned)
         {
             throw new CaseFailure("The mod's handbrake works again: check that both peers take the damage (RIMW-158)", Evidence(("driving", driving), ("stopped", stopped)));
         }
 
-        return Check(chosen["host"]!.GetValue<bool>() == (off != host) && chosen["client"]!.GetValue<bool>() == (off != client)
-                && JsonNode.DeepEquals(chosen, kept) && Coordinates(stopped)[0] < Coordinates(start)[0] + 12,
-            $"The vehicle did not stop short, or a player's setting changed: {chosen.ToJsonString()} before and {kept.ToJsonString()} after",
-            ("start", start), ("driving", driving), ("stopped", stopped), ("settings", kept));
+        // See the vehicle-framework suite: a client that leaves with something selected still draws its buttons.
+        await client.RequestAsync("select", "selected", new JsonObject { ["things"] = new JsonArray() }, ct);
+        await client.EventAsync("disconnect", "disconnected", ct);
+        await Until(async () => await SettingAsync(client) == "True", 30, "The client's own handbrake setting (on) did not come back after it left");
+        await JoinAgainAsync();
+        await SettingAsync(false);
+        await UseSettingsAsync(client, ModId, [(HandbrakeCheckbox, true)]);
+        await SettingAsync(true);
+        return Check(Coordinates(stopped)[0] < Coordinates(start)[0] + 12, "The vehicle did not stop short",
+            ("start", start), ("driving", driving), ("stopped", stopped));
     }
+
+    // A client that has left joins from a fresh join point. Shortly after the last one the host makes no other, and the
+    // client then replays this case's commands, which can desync (RIMW-291).
+    private async Task JoinAgainAsync()
+    {
+        await Until(async () => ((await host.SnapshotAsync(ct))["players"] as JsonArray)?.Count == 1, 60, "The host still lists the client after it left");
+        await host.EventAsync("arm reload", "reload_armed", ct);
+        await host.InvokeAsync("save reload", ct);
+        await Until(async () => await host.SnapshotAsync(ct) is var v
+            && (bool?)v["reload_reconstructed"] == true && (bool?)v["connected"] == true && (bool?)v["accepting"] == true, 90, "The host made no join point");
+        await client.RequestAsync("join", "join_requested", new JsonObject(), ct);
+        await WaitPair(timeoutSeconds: 180);
+    }
+
+    // Waits until the setting has this value in both games: a change made in the window is a command, which lands later.
+    private async Task SettingAsync(bool on)
+    {
+        var values = "";
+        try
+        {
+            await Until(async () =>
+            {
+                var (onHost, onClient) = (await SettingAsync(host), await SettingAsync(client));
+                values = $"host {onHost}, client {onClient}";
+                return onHost == on.ToString() && onClient == on.ToString();
+            }, 20, "");
+        }
+        catch (TimeoutException)
+        {
+            throw new CaseFailure($"The handbrake setting is not {on} in both games: {values}");
+        }
+    }
+
+    private async Task<string?> SettingAsync(Peer peer) => (string?)(await ReadSetting(peer, ModId, "handbrakeDealsDamage"))["after"];
 
     private async Task<JsonNode> FlamethrowerAsync()
     {
@@ -398,19 +401,6 @@ internal sealed class VanillaVehiclesExpandedSuite : VehicleSuite
         with ??= [];
         with["within"] = within;
         return RunUntilStoppedAsync(until, with, "Ultrafast", WaitSeconds);
-    }
-
-    // Each player's own setting, which may differ.
-    private async Task<JsonObject> SettingsAsync()
-    {
-        var settings = new JsonObject();
-        foreach (var peer in Peers)
-        {
-            var report = await peer.RequestAsync("state", "state", new JsonObject { ["handbrake_setting"] = true }, ct);
-            settings[peer == host ? "host" : "client"] = report["handbrake_setting"]!.DeepClone();
-        }
-
-        return settings;
     }
 
     private async Task<int> WarningsAsync() => (int)(await GroupAsync("handbrake"))["warnings"]!;

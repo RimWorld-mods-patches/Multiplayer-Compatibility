@@ -37,7 +37,6 @@ public static partial class Actions
         Sync.RegisterSyncMethod(typeof(Actions), nameof(GarageLayout));
         StateGroups["garage"] = _ => GarageState();
         StateGroups["handbrake"] = _ => HandbrakeState();
-        StateGroups["handbrake_setting"] = _ => (bool)HandbrakeSetting.GetValue(null);
         StateGroups["vehicle_extras"] = _ => VehicleExtrasState();
         StateGroups["wreck"] = _ => WreckState();
         // "dx" is the door's, as in the layout.
@@ -78,9 +77,6 @@ public static partial class Actions
         // The defs are not loaded yet when the mods are made.
         LongEventHandler.ExecuteWhenFinished(AddFixtureComps);
     }
-
-    private static System.Reflection.FieldInfo HandbrakeSetting =>
-        AccessTools.Field(VveNamespace + "VanillaVehiclesExpandedSettings:handbrakeDealsDamage");
 
     // In every game process, so a player who joins again has them too.
     private static void AddFixtureComps()
