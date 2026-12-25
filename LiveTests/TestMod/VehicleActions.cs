@@ -705,6 +705,12 @@ public static partial class Actions
     // Where the vehicle is and what it does, what is in it, and where its crew and the layout's items are.
     private static object VehicleState()
     {
+        // A peer that has yet to carry out the first layout reports none. The other peer has one, so the runner asks again.
+        if (!Named.ids.ContainsKey(Vehicle))
+        {
+            return null;
+        }
+
         var vehicle = (Pawn)NamedThing(Vehicle);
         // A boat has none.
         var turret = ReadPath(vehicle, "CompVehicleTurrets") == null ? null : Turret(vehicle);
