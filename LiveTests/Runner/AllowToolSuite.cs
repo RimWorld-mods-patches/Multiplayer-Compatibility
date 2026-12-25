@@ -276,12 +276,14 @@ internal sealed class AllowToolSuite : CompatSuite
         request["horizontal"] = HorizontalSpacing;
         request["vertical"] = VerticalSpacing;
         await client.RequestAsync("strip mine", "strip_mined", request, ct);
-        var marked = await WaitPeersAsync(orders, [], r => MineOrders(r).Count > 0);
-        var evidence = new JsonObject { ["marked"] = Arr(marked), ["settings"] = await StripMineSettingsAsync() };
-
         var expected = Enumerable.Range(0, RockHeight).SelectMany(z => Enumerable.Range(0, RockWidth).Select(x => (X: x, Z: z)))
             .Where(c => (c.X % (HorizontalSpacing + 1)) == 0 || (c.Z % (VerticalSpacing + 1)) == 0)
             .Select(c => $"{c.X},{c.Z}").ToHashSet();
+
+        // Without compat the orders come one by one, so the first ones are not the whole grid yet.
+        var marked = await WaitPeersAsync(orders, [], r => MineOrders(r).Count >= expected.Count);
+        var evidence = new JsonObject { ["marked"] = Arr(marked), ["settings"] = await StripMineSettingsAsync() };
+
         var wrong = MineOrders(marked[0]).ToHashSet();
         wrong.SymmetricExceptWith(expected);
         return wrong.Count == 0
