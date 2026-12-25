@@ -204,7 +204,7 @@ internal sealed class AllowToolSuite : CompatSuite
         var request = Marks(_stacks);
         request["hauling"] = new JsonObject { ["pawn"] = Hauler };
         request["job_log"] = new JsonObject { ["pawn"] = Hauler, ["since"] = start };
-        await RunHourAsync(start);
+        await RunHourAsync();
         var after = await WaitPeersAsync(request, []);
         var evidence = new JsonObject { ["marked"] = Arr(marked), ["after"] = Arr(after) };
         var hauling = after[0]["state"]!["hauling"]!;
@@ -308,18 +308,10 @@ internal sealed class AllowToolSuite : CompatSuite
         return settings;
     }
 
-    // Runs an hour. Multiplayer stops a desynced game, so the failure then names the desync rather than the wait.
-    private async Task RunHourAsync(int start)
+    // The speed does not change what happens in the hour; at normal speed it can take minutes on a slow PC.
+    private Task RunHourAsync()
     {
-        try
-        {
-            await RunUntilStateAsync([], s => (int)s["tick"]! >= start + HourTicks);
-        }
-        catch (CaseFailure)
-        {
-            await WaitPair();
-            throw;
-        }
+        return RunUntilStoppedAsync("ticks", new JsonObject { ["count"] = HourTicks }, "Superfast");
     }
 
     // Chooses the client's menu option, then waits until both peers have each item forbidden and marked as given.
