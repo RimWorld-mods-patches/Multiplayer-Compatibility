@@ -157,7 +157,8 @@ changes when the corresponding sync was removed.
   RIMW-72 separately tracks a suspected real-time cache divergence.
 - **Roads of the Rim** — compat has no patch for it yet, and its suite `roads-of-the-rim` (RIMW-21) tests the mod without one.
   Adding a construction site (RR01), planning a road (RR02), and stopping work or removing a site (RR03) change only the
-  game of the player who does it. RIMW-261 tracks the patch.
+  game of the player who does it. RIMW-261 tracks the patch. Asking an ally for help (RR04) passes, because Multiplayer
+  itself syncs the choices in the comms dialog.
 - **Replace Stuff** — RIMW-105 tracks the upstream fog report. RIMW-106 watches for new uses of unsaved delayed work.
   RIMW-141 tracks a test fixture change.
 
