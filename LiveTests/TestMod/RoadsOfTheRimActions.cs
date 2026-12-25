@@ -31,7 +31,7 @@ public static partial class Actions
     private const string RoadHelpComponent = "RoadsOfTheRim.WorldComponent_FactionRoadConstructionHelp";
 
     // The road whose button in the construction menu gets a click the next time the menu draws it.
-    private static string roadToPick;
+    private static string _roadToPick;
 
     private static void RegisterRoads()
     {
@@ -46,6 +46,11 @@ public static partial class Actions
         StateGroups["road_player"] = _ => RoadPlayerState();
         StopConditions["comms dialog"] = _ => () => Find.Maps.Any(m => m.MpComp().mapDialogs.Any());
         StopConditions["site progress"] = _ => () => (float)Call(CompOf(NamedWorldObject(RoadSiteName), RoadSiteComp), "PercentageDone") > 0f;
+        StopConditions["site gone"] = _ =>
+        {
+            var site = NamedWorldObject(RoadSiteName).ID;
+            return () => WorldObjectById(site) == null;
+        };
         GuiHarmony.Patch(AccessTools.Method(typeof(Widgets), nameof(Widgets.ButtonImage),
             [typeof(Rect), typeof(Texture2D), typeof(bool), typeof(string)]),
             postfix: new HarmonyMethod(typeof(Actions), nameof(ClickRoadButton)));
@@ -300,19 +305,19 @@ public static partial class Actions
         // So that "gui status" tells whether the game draws at all.
         HookGui();
         guiEvents = 0;
-        roadToPick = road;
+        _roadToPick = road;
     }
 
     private static void ClickRoadButton(Texture2D tex, ref bool __result)
     {
-        if (roadToPick == null || tex == null || tex != ContentFinder<Texture2D>.Get("UI/Commands/Build_" + roadToPick, false))
+        if (_roadToPick == null || tex == null || tex != ContentFinder<Texture2D>.Get("UI/Commands/Build_" + _roadToPick, false))
         {
             return;
         }
 
         __result = true;
-        Emit("road_picked", new { road = roadToPick });
-        roadToPick = null;
+        Emit("road_picked", new { road = _roadToPick });
+        _roadToPick = null;
     }
 
     /// <summary>Closes this peer's construction menu without a road, as a click outside of it does.</summary>

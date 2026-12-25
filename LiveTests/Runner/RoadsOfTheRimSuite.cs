@@ -102,7 +102,7 @@ internal sealed class RoadsOfTheRimSuite : CompatSuite
             evidence[$"after {part} of {DayParts} parts of a day"] = Arr(await WaitRoadsAsync());
         }
 
-        // The path takes the builder about half a day.
+        // The path takes the builder three to four hours of work.
         evidence["built"] = Arr(await WaitRoadsAsync(r => Sites(r).Count == 0 && Legs(r).Count == 0 && Built(r, DirtPath)));
         return evidence;
     }
@@ -176,7 +176,7 @@ internal sealed class RoadsOfTheRimSuite : CompatSuite
         // No caravan works on the site, so what gets done is the ally's work.
         await RunUntilStoppedAsync("site progress", speed: "Superfast", timeoutSeconds: 900);
         evidence["helped"] = Arr(await WaitRoadsAsync(r => Sites(r).Any(s => Left(s, "Work") < Cost(s, "Work"))));
-        await RunTicksAsync(HourTicks);
+        await RunUntilStoppedAsync("site gone", speed: "Superfast", timeoutSeconds: 900);
         evidence["built"] = Arr(await WaitRoadsAsync(r => Sites(r).Count == 0 && Built(r, DirtPath) && !IsHelping(r)));
         return evidence;
     }
