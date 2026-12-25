@@ -252,6 +252,9 @@ namespace Multiplayer.Compat
         // Overclock
         private static AccessTools.FieldRef<object, ThingComp> processorField;
         private static ISyncField overclockMultiplier;
+        private static AccessTools.FieldRef<object, float> overclockMultiplierField;
+        private static FastInvokeHandler processorProcessGetter;
+        private static FastInvokeHandler processNotifyOverclockChangeMethod;
 
         #endregion
 
@@ -333,7 +336,15 @@ namespace Multiplayer.Compat
                 transpiler: new HarmonyMethod(ReplaceProcessorITabButtons));
 
             // Sync OverclockMultiplier window
-            overclockMultiplier = MP.RegisterSyncField(AccessTools.Field(advancedResourceProcessorType, "overclockMultiplier"));
+            overclockMultiplierField = AccessTools.FieldRefAccess<float>(advancedResourceProcessorType, "overclockMultiplier");
+            processorProcessGetter = MethodInvoker.GetHandler(AccessTools.DeclaredPropertyGetter(advancedResourceProcessorType, "Process"));
+            // The window changes the time left of the running process when it closes, for the player who closes it. Here
+            // it changes for all with each change of the overclock, so it doesn't matter who closes which window when.
+            var notifyOverclockChange = AccessTools.DeclaredMethod("PipeSystem.Process:Notify_OverclockChange");
+            processNotifyOverclockChangeMethod = MethodInvoker.GetHandler(notifyOverclockChange);
+            MpCompat.harmony.Patch(notifyOverclockChange, prefix: new HarmonyMethod(PreNotifyOverclockChange));
+            overclockMultiplier = MP.RegisterSyncField(AccessTools.Field(advancedResourceProcessorType, "overclockMultiplier"))
+                .PreApply(PreApplyOverclock);
             type = AccessTools.TypeByName("PipeSystem.Window_Overclock");
             processorField = AccessTools.FieldRefAccess<ThingComp>(type, "building");
             MpCompat.harmony.Patch(AccessTools.Method(type, "DoWindowContents"),
@@ -424,6 +435,20 @@ namespace Multiplayer.Compat
         private static void PostOverclockWindow(Window __instance)
         {
             MP.WatchEnd();
+        }
+
+        private static bool PreNotifyOverclockChange() => !MP.InInterface;
+
+        private static void PreApplyOverclock(object processor, object value)
+        {
+            ref var overclock = ref overclockMultiplierField(processor);
+            var (before, after) = (overclock, (float)value);
+            if (before == after || processorProcessGetter(processor) is not { } process)
+                return;
+
+            // Reads the new overclock from the processor.
+            overclock = after;
+            processNotifyOverclockChangeMethod(process, before);
         }
 
         #endregion
