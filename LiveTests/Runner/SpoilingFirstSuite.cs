@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-313: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Butcher Spoiling First and Cook Spoiling First: a butcher or a cook picks the corpse or the food that rots first.
 /// Both mods keep, in a static field the game does not save, the pick of each worker and bill for 600 ticks, keyed by

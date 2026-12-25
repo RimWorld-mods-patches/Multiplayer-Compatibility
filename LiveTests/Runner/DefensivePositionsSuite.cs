@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-300: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Defensive Positions: saving and clearing a colonist's positions, advanced mode and squads. The mod's button and
 /// hotkeys change its map and world components from the interface; compat syncs saving and clearing a position, the

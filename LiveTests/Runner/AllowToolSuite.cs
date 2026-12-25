@@ -3,6 +3,8 @@ using System.Xml.Linq;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-296: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Allow Tool: its allow-all and finish-off orders, the right-click menus of its order buttons, urgent hauling, drafted
 /// hunting and strip mining. The client alone acts, and the host only lays a case out. "Visible" in a menu means what the

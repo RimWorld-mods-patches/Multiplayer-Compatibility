@@ -3,6 +3,8 @@ using System.Xml.Linq;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-314: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Two colonies in one game, each with its own map, pawns and player: the host's, colony A, and one the client founds
 /// after it joined, colony B. Compat keeps a mod's settings for each colony, so a pawn works by its own colony's on any
@@ -63,11 +65,14 @@ internal sealed class TwoColoniesSuite : CompatSuite
 
     protected override bool ResyncAfterFailure => true;
 
-    public override async Task RunAsync()
+    protected override bool Multifaction => true;
+
+    // Adds the settings, and the state of the named pawns and items, to every report of the colonies.
+    protected override JsonObject ColoniesRequest => new()
     {
-        await host.EventAsync("multifaction", "multifaction_armed", ct);
-        await base.RunAsync();
-    }
+        ["settings"] = "DestroyItem.Settings",
+        ["fields"] = new JsonArray("destructionSpeed", "instantDestruction", "maxDestroyers"),
+    };
 
     protected override IEnumerable<ModCase> ModCases()
     {
@@ -106,26 +111,8 @@ internal sealed class TwoColoniesSuite : CompatSuite
 
         _a = (int)before["own"]!["colony"]!;
         await NoThreatsAsync();
-        var asked = (JsonObject)(await client.RequestAsync("found colony", "colony_requested",
-            new JsonObject { ["name"] = ColonyB }, ct, timeoutSeconds: 120)).DeepClone();
-        // Each peer generates the map in a long event of its own, and the client then takes the colony.
-        JsonObject own = [];
-        await Until(async () =>
-        {
-            foreach (var peer in Peers)
-            {
-                if ((await peer.SnapshotAsync(ct))["long_event"] != null)
-                {
-                    return false;
-                }
-            }
-
-            own = await ColoniesAsync(client);
-            return ColonyId(own) is { } id && (int?)own["own"]!["colony"] == id && ColonyId(await ColoniesAsync(host)) == id;
-        }, 300, "The client's new colony did not appear on both peers");
-        _b = ColonyId(own)!.Value;
-        await client.EventAsync("close opening text", "opening_text_closed", ct);
-        await client.RequestAsync("name colony map", "map_named", new JsonObject { ["name"] = MapB }, ct);
+        var asked = await FoundColonyAsync(ColonyB, MapB, "Hauling");
+        _b = ColonyId(await ColoniesAsync(client), ColonyB)!.Value;
 
         // The pawns land in drop pods.
         var pawns = asked["pawns"]!.AsArray().Count;
@@ -231,21 +218,10 @@ internal sealed class TwoColoniesSuite : CompatSuite
         await host.InvokeAsync("pause", ct);
         if ((int?)(await ColoniesAsync(client))["own"]!["colony"] != _b)
         {
-            await client.RequestAsync("take colony", "colony_taken", new JsonObject { ["name"] = ColonyB }, ct);
-            await Until(async () => (int?)(await ColoniesAsync(client))["own"]!["colony"] == _b, 20,
-                "The client did not get its colony back");
+            await TakeColonyAsync(client, ColonyB);
         }
 
         await NoThreatsAsync();
-    }
-
-    // Again after every load: the harness then sets them for the active colony only.
-    private async Task NoThreatsAsync()
-    {
-        foreach (var peer in Peers)
-        {
-            await peer.EventAsync("no threats", "no_threats", ct);
-        }
     }
 
     private Task WorkerAsync(Peer owner, string name, string? near)
@@ -321,11 +297,6 @@ internal sealed class TwoColoniesSuite : CompatSuite
         return (await WaitColoniesAsync())["shared"]!.DeepClone();
     }
 
-    private static Dictionary<int, int> MapTicks(JsonObject report)
-    {
-        return report["shared"]!["maps"]!.AsArray().ToDictionary(m => (int)m!["id"]!, m => (int)m!["ticks"]!);
-    }
-
     // Runs the game until the host's report meets the condition, then pauses and returns a report equal on both peers.
     private async Task<JsonObject> RunUntilAsync(Func<JsonObject, bool> condition, string otherwise)
     {
@@ -359,42 +330,6 @@ internal sealed class TwoColoniesSuite : CompatSuite
         return await WaitColoniesAsync();
     }
 
-    // Waits until the paused game is equal on both peers, colony by colony, and meets the condition.
-    private async Task<JsonObject> WaitColoniesAsync(Func<JsonObject, bool>? condition = null, string? otherwise = null)
-    {
-        var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (true)
-        {
-            await WaitPair(p => p.All(MultiplayerAcceptance.Paused), PauseGraceSeconds);
-            var (onHost, onClient) = (await ColoniesAsync(host), await ColoniesAsync(client));
-            var differences = Acceptance.Differences((JsonObject)onHost["shared"]!, (JsonObject)onClient["shared"]!,
-                host.Role, client.Role);
-            if ((differences.Count == 0) && (condition?.Invoke(onHost) != false))
-            {
-                return onHost;
-            }
-
-            if (DateTime.UtcNow >= deadline)
-            {
-                throw new CaseFailure(differences.Count > 0
-                    ? "Peers differ: " + string.Join("; ", differences.Take(10))
-                    : otherwise ?? "The condition was not met",
-                    new JsonObject { ["host"] = onHost, ["client"] = onClient });
-            }
-
-            await Task.Delay(500, ct);
-        }
-    }
-
-    private async Task<JsonObject> ColoniesAsync(Peer peer)
-    {
-        return (JsonObject)(await peer.RequestAsync("colonies", "colonies", new JsonObject
-        {
-            ["settings"] = "DestroyItem.Settings",
-            ["fields"] = new JsonArray("destructionSpeed", "instantDestruction", "maxDestroyers"),
-        }, ct)).DeepClone();
-    }
-
     private void RequireSettings(JsonObject report, string ofA, string ofB)
     {
         if ((SettingsOf(report, _a) != ofA) || (SettingsOf(report, _b) != ofB))
@@ -407,11 +342,6 @@ internal sealed class TwoColoniesSuite : CompatSuite
     private static string? SettingsOf(JsonObject report, int colony)
     {
         return (string?)report["shared"]!["settings"]![colony.ToString()];
-    }
-
-    private static int? ColonyId(JsonObject report)
-    {
-        return (int?)report["shared"]!["colonies"]!.AsArray().FirstOrDefault(c => (string?)c!["name"] == ColonyB)?["id"];
     }
 
     private static IEnumerable<JsonNode> Colonists(JsonObject report, int colony)

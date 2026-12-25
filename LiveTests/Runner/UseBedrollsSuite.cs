@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-315: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Use Bedrolls: a drafted colonist's 'pick back up bed' button, and the owner cards' cancel options on a bed claimed by a
 /// travelling colonist and on a placed bedroll. Compat has no patch for the mod: the button starts the job straight from

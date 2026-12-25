@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-302: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Misc. Training: the shooting range's repair and auto-rearm buttons, and practice shooting ordered from the
 /// right-click menu. Compat syncs both buttons; without that, pressing one on the client changes only the client's game.

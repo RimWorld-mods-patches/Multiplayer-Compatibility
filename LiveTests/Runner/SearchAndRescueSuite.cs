@@ -3,6 +3,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-309: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Search and Rescue says its responders rank patients "by injury, distance, skill, and work priorities", under its own
 /// Field Rescue work type. A map component scores every responder and patient pair and matches them: an urgency that

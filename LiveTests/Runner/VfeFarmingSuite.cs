@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-319: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Vanilla Furniture Expanded - Farming. Its scarecrow frightens small animals nearby every 600 ticks, and a button makes
 /// it frighten tame ones too, which compat syncs. Its sprinkler helps the plants around it once a day, and in the same
