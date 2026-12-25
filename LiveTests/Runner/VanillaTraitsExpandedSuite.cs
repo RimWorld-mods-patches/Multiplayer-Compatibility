@@ -184,6 +184,7 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
         await RunForAsync(30);
         await WarmJoinAsync();
         await OrdersAsWithDlcAsync(true);
+        JsonNode evidence;
         try
         {
             for (var i = 0; i < names.Length; i++)
@@ -191,12 +192,24 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
                 await MenuAsync(client, names[i], $"weapon {i + 1}", choose: true);
             }
 
-            return await OrdersEndAsync(p => p["weapon"] is not null && (string?)p["job"] != "Equip");
+            evidence = await OrdersEndAsync(p => p["weapon"] is not null && (string?)p["job"] != "Equip");
         }
-        finally
+        catch (CaseFailure)
         {
-            await OrdersAsWithDlcAsync(false);
+            try
+            {
+                await OrdersAsWithDlcAsync(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                // The game may be gone; the case's own failure is the one to report.
+            }
+
+            throw;
         }
+
+        await OrdersAsWithDlcAsync(false);
+        return evidence;
     }
 
     private async Task OrdersAsWithDlcAsync(bool on)
