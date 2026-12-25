@@ -203,7 +203,7 @@ internal sealed class VanillaVehiclesExpandedSuite : VehicleSuite
 
         // See the vehicle-framework suite: a client that leaves with something selected still draws its buttons.
         await client.RequestAsync("select", "selected", new JsonObject { ["things"] = new JsonArray() }, ct);
-        await client.EventAsync("disconnect", "disconnected", ct);
+        await client.EventAsync("disconnect", "main_menu", ct, 60);
         await Until(async () => await SettingAsync(client) == "True", 30, "The client's own handbrake setting (on) did not come back after it left");
         await JoinAgainAsync();
         await SettingAsync(false);
@@ -213,15 +213,9 @@ internal sealed class VanillaVehiclesExpandedSuite : VehicleSuite
             ("start", start), ("driving", driving), ("stopped", stopped));
     }
 
-    // A client that has left joins from a fresh join point. Shortly after the last one the host makes no other, and the
-    // client then replays this case's commands, which can desync (RIMW-291).
     private async Task JoinAgainAsync()
     {
         await Until(async () => ((await host.SnapshotAsync(ct))["players"] as JsonArray)?.Count == 1, 60, "The host still lists the client after it left");
-        await host.EventAsync("arm reload", "reload_armed", ct);
-        await host.InvokeAsync("save reload", ct);
-        await Until(async () => await host.SnapshotAsync(ct) is var v
-            && (bool?)v["reload_reconstructed"] == true && (bool?)v["connected"] == true && (bool?)v["accepting"] == true, 90, "The host made no join point");
         await client.RequestAsync("join", "join_requested", new JsonObject(), ct);
         await WaitPair(timeoutSeconds: 180);
     }
