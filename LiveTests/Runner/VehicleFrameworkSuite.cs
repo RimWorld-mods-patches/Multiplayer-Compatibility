@@ -1000,16 +1000,9 @@ internal sealed class VehicleFrameworkSuite : VehicleSuite
     {
         // The mod logs an error when a player leaves with a vehicle selected.
         await client.RequestAsync("select", "selected", new JsonObject { ["things"] = new JsonArray() }, ct);
-        await client.EventAsync("disconnect", "disconnected", ct);
-        // A fresh join point, as Multiplayer makes for a joining player unless the last one is less than 30 ticks old, which
-        // it is in a paused game. Then the client replays the commands since that one, and can run two commands of the same
-        // tick in another order than the host did, which Multiplayer takes for a desync.
+        await client.EventAsync("disconnect", "main_menu", ct, 60);
         await Until(async () => ((await host.SnapshotAsync(ct))["players"] as JsonArray)?.Count == 1, 60,
             "The host still lists the client after it disconnected");
-        await host.EventAsync("arm reload", "reload_armed", ct);
-        await host.InvokeAsync("save reload", ct);
-        await Until(async () => await host.SnapshotAsync(ct) is var v
-            && (bool?)v["reload_reconstructed"] == true && (bool?)v["connected"] == true, 90, "The host made no join point");
         var configs = await client.RequestAsync("join", "join_configs", new JsonObject { ["configs"] = "decline" }, ct, 60);
         await WaitPair();
         return configs.DeepClone();

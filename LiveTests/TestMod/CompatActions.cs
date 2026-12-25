@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using HarmonyLib;
 using LudeonTK;
 using Multiplayer.Client;
 using RimWorld;
@@ -11,8 +12,13 @@ namespace LiveTests;
 // Multiplayer Compatibility's own test mod actions.
 public static partial class Actions
 {
+    // A client that leaves has no game for a moment but still counts as playing. It can join again from here on.
+    private static void EmitMainMenu() => Emit("main_menu", new { });
+
     static partial void RegisterCasePack()
     {
+        new Harmony("rwmt.live-tests.main-menu").Patch(AccessTools.Method(typeof(Root_Entry), nameof(Root_Entry.Start)),
+            postfix: new HarmonyMethod(typeof(Actions), nameof(EmitMainMenu)));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(GiveNamed));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(ClearAround));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(NameBuilder));
