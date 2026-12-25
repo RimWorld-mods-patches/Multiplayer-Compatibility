@@ -3,12 +3,11 @@ using System.Xml.Linq;
 
 namespace LiveTests.Runner;
 
-// TODO RIMW-296: nice to have with the next update of this suite: wait and pause in one request
-// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
-/// Allow Tool: its allow-all and finish-off orders, the right-click menus of its order buttons, urgent hauling, drafted
-/// hunting and strip mining. The client alone acts, and the host only lays a case out. "Visible" in a menu means what the
-/// client's camera shows, so in AT07 the host looks at another part of the map.
+/// Allow Tool: its allow-all and finish-off orders, the right-click menus of its order buttons, urgent hauling and its
+/// alert, drafted hunting, strip mining, and orders given with Shift or Ctrl held. The client alone acts, and the host only
+/// lays a case out; in AT14 it also holds Shift, then Ctrl. "Visible" in a menu means what the client's camera shows, so in
+/// AT07 the host looks at another part of the map.
 /// </summary>
 internal sealed class AllowToolSuite : CompatSuite
 {
@@ -18,13 +17,22 @@ internal sealed class AllowToolSuite : CompatSuite
 
     private const string HaulUrgently = "HaulUrgentlyDesignation";
 
+    private const string HaulUrgentlyTool = "AllowTool.Designator_HaulUrgently";
+
     private const string Hauler = "hauler";
 
     private const string Hunter = "party hunter";
 
     private const string Prey = "prey";
 
+    private const string LateKnife = "late knife";
+
+    private const string Friend = "downed friend";
+
     private const int HourTicks = 2500;
+
+    // Long enough for an idle colonist to look for work several times.
+    private const int IdleTicks = 1000;
 
     // How far the two sites of AT07 are from the map's centre. A camera zoomed in fully shows about 20 cells to each side.
     private const int SiteDistance = 35;
@@ -41,6 +49,13 @@ internal sealed class AllowToolSuite : CompatSuite
     private static readonly string[] _menuItems = ["near steel", "near wood", "far steel", "far wood"];
 
     private static readonly string[] _stacks = ["far knife", "wood", "steel"];
+
+    private static readonly string[] _trees = ["west tree", "middle tree", "east tree"];
+
+    private static readonly string[] _crops = ["west rice", "middle rice", "east rice"];
+
+    // No stockpile of the suite takes them.
+    private static readonly string[] _unstorable = ["loose cloth", "loose silver"];
 
     public static readonly SuiteDefinition Definition = MultiplayerSuite.Define(
         "allow-tool",
@@ -79,6 +94,15 @@ internal sealed class AllowToolSuite : CompatSuite
             new("AT09", "Client turns on drafted hunting and turns off finishing off downed animals; the colonist hunts alike "
                 + "on both peers", DraftedHuntAsync),
             new("AT10", "Client strip mines with its own spacing; both peers mark the same cells", StripMineAsync),
+            new("AT11", "Client marks a forbidden knife for urgent hauling and allows it later; the hauler then hauls it alike "
+                + "on both peers, without a new order", HaulOnceAllowedAsync),
+            new("AT12", "When made to look, the alert about urgent hauling without storage lists the marked things for both "
+                + "players after an order while paused, and after a reload", StorageAlertAsync),
+            new("AT13", "Client marks a downed colonist to finish off, holding Shift; both peers have the order", FinishOffFriendAsync),
+            new("AT14", "Client marks trees with Harvest Fully Grown while the host holds Shift, then crops while the host holds "
+                + "Ctrl; both peers have the orders", HarvestAsync),
+            new("AT15", "Client drags Haul Urgently over three stacks, holding Shift; the hauler goes at once, alike on both "
+                + "peers", DragHaulUrgentlyAsync),
         ];
     }
 
@@ -101,7 +125,7 @@ internal sealed class AllowToolSuite : CompatSuite
     {
         await Invoke(client, "AllowTool.WorkGiver_FinishOff", "InjectThingFloatOptionIfNeeded",
             args: ["hare", "hunter"], chooseOption: true);
-        var running = await RunUntil(i => !Spawned(i, "hare"));
+        await RunUntilGoneAsync("hare");
         var paused = await WaitInspect(i => !Spawned(i, "hare"));
         foreach (var peer in Peers)
         {
@@ -111,7 +135,7 @@ internal sealed class AllowToolSuite : CompatSuite
             }
         }
 
-        return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(paused) };
+        return Arr(paused);
     }
 
     private async Task<JsonNode> MenusAsync()
@@ -179,43 +203,16 @@ internal sealed class AllowToolSuite : CompatSuite
 
     private async Task<JsonNode> HaulUrgentlyAsync()
     {
-        await host.InvokeAsync("pause", ct);
-        await host.RequestAsync("name hauler", "hauler_named", new JsonObject { ["name"] = Hauler }, ct);
-        await host.RequestAsync("haul layout", "haul_layout", new JsonObject
-        {
-            ["hauler"] = Hauler,
-            ["items"] = new JsonArray(
-                HaulItem("far knife", "MeleeWeapon_Knife", 1, -12, 1),
-                HaulItem("wood", "WoodLog", 20, -8, -2),
-                HaulItem("steel", "Steel", 20, -5, 2)),
-        }, ct);
-        // Urgent hauling is the hauler's only work, so a stored stack was hauled urgently.
-        await SetWorkAsync("Hauling", 0);
-        await SetWorkAsync("HaulingUrgent", 1);
+        await LayOutHaulingAsync(StackItems());
         // From the farthest to the nearest, so the order they are marked in is not the order of distance.
         foreach (var stack in _stacks)
         {
-            await client.RequestAsync("thing order", "thing_order",
-                new JsonObject { ["designator"] = "AllowTool.Designator_HaulUrgently", ["thing"] = stack }, ct);
+            await OrderAsync(HaulUrgentlyTool, stack);
         }
 
         var marked = await WaitPeersAsync(Marks(_stacks), [], r => _stacks.All(s => IsMarked(r, s) && !IsForbidden(r, s)));
-        var start = Tick(marked[0]);
-        var request = Marks(_stacks);
-        request["hauling"] = new JsonObject { ["pawn"] = Hauler };
-        request["job_log"] = new JsonObject { ["pawn"] = Hauler, ["since"] = start };
-        await RunHourAsync();
-        var after = await WaitPeersAsync(request, []);
-        var evidence = new JsonObject { ["marked"] = Arr(marked), ["after"] = Arr(after) };
-        var hauling = after[0]["state"]!["hauling"]!;
-        if (hauling["stored"]!.AsArray().Count != _stacks.Length || hauling["loose"]!.AsArray().Count != 0)
-        {
-            throw new CaseFailure($"Not every stack was hauled within an hour: {hauling.ToJsonString()}", evidence);
-        }
-
-        return _stacks.Any(s => IsMarked(after[0], s))
-            ? throw new CaseFailure("A stored stack still has its urgent hauling order", evidence)
-            : evidence;
+        var after = await HaulForAnHourAsync(_stacks, Tick(marked[0]));
+        return new JsonObject { ["marked"] = Arr(marked), ["after"] = Arr(after) };
     }
 
     private async Task<JsonNode> DraftedHuntAsync()
@@ -242,7 +239,7 @@ internal sealed class AllowToolSuite : CompatSuite
         var request = Marks([Hunter]);
         request["job_log"] = new JsonObject { ["pawn"] = Hunter, ["since"] = Tick(changed[0]) };
         var before = await WaitPeersAsync(request, []);
-        await RunUntil(i => !Spawned(i, Prey));
+        await RunUntilGoneAsync(Prey);
         var after = await WaitPeersAsync(request, []);
         var evidence = new JsonObject
         {
@@ -308,10 +305,227 @@ internal sealed class AllowToolSuite : CompatSuite
         return settings;
     }
 
-    // The speed does not change what happens in the hour; at normal speed it can take minutes on a slow PC.
-    private Task RunHourAsync()
+    // Every 60 ticks the mod drops the orders of things that cannot be hauled, so the game stays paused until the knife is
+    // allowed again. Meanwhile the hauler looks for work once: its list of urgent hauling is then made without the knife.
+    private async Task<JsonNode> HaulOnceAllowedAsync()
     {
-        return RunUntilStoppedAsync("ticks", new JsonObject { ["count"] = HourTicks }, "Superfast");
+        await LayOutHaulingAsync(HaulItem(LateKnife, "MeleeWeapon_Knife", 1, -8, 0));
+        // The layout leaves the hauler without a job.
+        await RunTicksAsync(IdleTicks);
+        await OrderAsync(HaulUrgentlyTool, LateKnife);
+        await WaitPeersAsync(Marks([LateKnife]), [], r => IsMarked(r, LateKnife) && !IsForbidden(r, LateKnife));
+        await PressLabel(client, LateKnife, "CommandAllow");
+        await WaitPeersAsync(Marks([LateKnife]), [], r => IsMarked(r, LateKnife) && IsForbidden(r, LateKnife));
+        var ended = await host.RequestAsync("end job", "job_ended", new JsonObject { ["pawn"] = Hauler }, ct);
+        if (ended["job"] == null)
+        {
+            throw new CaseFailure("The hauler had no job to end, so it did not look for work", ended.DeepClone());
+        }
+
+        await PressLabel(client, LateKnife, "CommandAllow");
+        var allowed = await WaitPeersAsync(Marks([LateKnife]), [], r => IsMarked(r, LateKnife) && !IsForbidden(r, LateKnife));
+        var after = await HaulForAnHourAsync([LateKnife], Tick(allowed[0]));
+        return new JsonObject { ["allowed"] = Arr(allowed), ["after"] = Arr(after) };
+    }
+
+    // The game stays paused throughout, so only the interface asks for the things marked for urgent hauling.
+    private async Task<JsonNode> StorageAlertAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        await host.RequestAsync("place items", "items_placed", new JsonObject
+        {
+            ["items"] = new JsonArray(
+                // Beside the items AT07 leaves.
+                Item(_unstorable[0], "Cloth", -SiteDistance + 4, forbidden: true),
+                Item(_unstorable[1], "Silver", -SiteDistance + 6, forbidden: true)),
+        }, ct);
+        await OrderAsync(HaulUrgentlyTool, _unstorable[0]);
+        await WaitPeersAsync(Marks(_unstorable), [], r => IsMarked(r, _unstorable[0]));
+        var evidence = new JsonObject { ["ordered"] = await WaitAlertAsync(_unstorable[0]) };
+        await SaveReloadKeeps();
+        evidence["reloaded"] = await WaitAlertAsync(_unstorable[0]);
+        await OrderAsync(HaulUrgentlyTool, _unstorable[1]);
+        await WaitPeersAsync(Marks(_unstorable), [], r => IsMarked(r, _unstorable[1]));
+        evidence["ordered_after_reload"] = await WaitAlertAsync(_unstorable);
+        await DestroyAsync(_unstorable);
+        return evidence;
+    }
+
+    private async Task<JsonNode> FinishOffFriendAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        await host.RequestAsync("spawn colonist", "spawned",
+            new JsonObject { ["name"] = Friend, ["near"] = Hauler, ["work"] = "Hauling" }, ct);
+        await host.RequestAsync("injure", "injured",
+            new JsonObject { ["pawn"] = Friend, ["hediff"] = "Cut", ["severity"] = 1, ["downed"] = true }, ct);
+        await WaitPeersAsync(Marks([Friend]), []);
+        var marked = await WhileHoldingAsync(client, "Shift", async () =>
+        {
+            await OrderAsync("AllowTool.Designator_FinishOff", Friend);
+            return await WaitPeersAsync(Marks([Friend]), [], r => HasOrder(r, Friend, "FinishOffDesignation"));
+        });
+        // Before the game runs again, as the other colonists would carry out the order.
+        await DestroyAsync(Friend);
+        return Arr(marked);
+    }
+
+    // With Shift held the tool takes only crops, and with Ctrl only trees, so the host's own keys would reject each order.
+    private async Task<JsonNode> HarvestAsync()
+    {
+        await host.InvokeAsync("pause", ct);
+        return new JsonObject
+        {
+            ["trees"] = await HarvestWhileHostHoldsAsync("Shift", _trees, "Plant_TreeOak"),
+            ["crops"] = await HarvestWhileHostHoldsAsync("Control", _crops, "Plant_Rice"),
+        };
+    }
+
+    private async Task<JsonNode> HarvestWhileHostHoldsAsync(string modifier, string[] plants, string def)
+    {
+        await host.RequestAsync("place plants", "plants_placed", new JsonObject
+        {
+            ["names"] = new JsonArray(plants.Select(p => (JsonNode)p).ToArray()), ["def"] = def, ["dx"] = -4, ["dz"] = -12,
+        }, ct);
+        await WaitPeersAsync(Marks(plants), []);
+        var marked = await WhileHoldingAsync(host, modifier, async () =>
+        {
+            await DragAsync("AllowTool.Designator_HarvestFullyGrown", plants);
+            return await WaitPeersAsync(Marks(plants), [], r => plants.All(p => HasOrder(r, p, "HarvestPlant")));
+        });
+        await DestroyAsync(plants);
+        return Arr(marked);
+    }
+
+    // With Shift the tool makes every colonist look for a better job at once, so the hauler leaves for a stack while the
+    // game is still paused.
+    private async Task<JsonNode> DragHaulUrgentlyAsync()
+    {
+        await LayOutHaulingAsync(StackItems());
+        await RunTicksAsync(IdleTicks);
+        var request = Marks(_stacks);
+        request["colonist_jobs"] = true;
+        var before = await WaitPeersAsync(request, []);
+        // The hauler can go by a name an earlier case gave it. The other colonists are drafted.
+        var dragged = await WhileHoldingAsync(client, "Shift", async () =>
+        {
+            await DragAsync(HaulUrgentlyTool, _stacks);
+            return await WaitPeersAsync(request, [], r => _stacks.All(s => IsMarked(r, s) && !IsForbidden(r, s))
+                && r["state"]!["colonist_jobs"]!.AsObject().Any(j => _stacks.Contains((string?)j.Value?["target"])));
+        });
+        var after = await HaulForAnHourAsync(_stacks, Tick(dragged[0]));
+        return new JsonObject { ["before"] = Arr(before), ["dragged"] = Arr(dragged), ["after"] = Arr(after) };
+    }
+
+    // Urgent hauling is the hauler's only work, so a stored stack was hauled urgently.
+    private async Task LayOutHaulingAsync(params JsonNode[] items)
+    {
+        await host.InvokeAsync("pause", ct);
+        await host.RequestAsync("name hauler", "hauler_named", new JsonObject { ["name"] = Hauler }, ct);
+        await host.RequestAsync("haul layout", "haul_layout",
+            new JsonObject { ["hauler"] = Hauler, ["items"] = new JsonArray(items) }, ct);
+        await SetWorkAsync("Hauling", 0);
+        await SetWorkAsync("HaulingUrgent", 1);
+    }
+
+    // Runs an hour, after which both peers must have stored the stacks through the same jobs since the tick.
+    private async Task<JsonObject[]> HaulForAnHourAsync(string[] stacks, int since)
+    {
+        var request = Hauling(stacks);
+        request["job_log"] = new JsonObject { ["pawn"] = Hauler, ["since"] = since };
+        await RunTicksAsync(HourTicks);
+        var after = await WaitPeersAsync(request, []);
+        var hauling = after[0]["state"]!["hauling"]!;
+        if ((hauling["stored"]!.AsArray().Count != stacks.Length) || (hauling["loose"]!.AsArray().Count != 0))
+        {
+            throw new CaseFailure($"Not every stack was hauled within an hour: {hauling.ToJsonString()}", Arr(after));
+        }
+
+        return stacks.Any(s => IsMarked(after[0], s))
+            ? throw new CaseFailure("A stored stack still has its urgent hauling order", Arr(after))
+            : after;
+    }
+
+    // Makes each peer's alert look for things until it lists exactly these. It keeps what it found for a second.
+    private async Task<JsonNode> WaitAlertAsync(params string[] things)
+    {
+        var alerts = new JsonObject();
+        foreach (var peer in Peers)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (true)
+            {
+                var alert = (await peer.RequestAsync("scan storage alert", "storage_alert", new JsonObject(), ct)).DeepClone();
+                alerts[peer.Role] = alert;
+                if (alert["things"]!.AsArray().Select(t => (string?)t).SequenceEqual(things))
+                {
+                    break;
+                }
+
+                if (DateTime.UtcNow >= deadline)
+                {
+                    throw new CaseFailure($"The alert of the {peer.Role} does not list [{string.Join(", ", things)}]: {alert.ToJsonString()}",
+                        alerts);
+                }
+
+                await Task.Delay(500, ct);
+            }
+        }
+
+        return alerts;
+    }
+
+    // Both games must run what is meant to be ordered with the key held before it is released.
+    private async Task<JsonObject[]> WhileHoldingAsync(Peer peer, string modifier, Func<Task<JsonObject[]>> act)
+    {
+        var held = await HoldAsync(peer, "Left" + modifier);
+        if ((bool?)held[modifier.ToLowerInvariant()] != true)
+        {
+            throw new CaseFailure($"Allow Tool does not find {modifier} held on the {peer.Role}");
+        }
+
+        try
+        {
+            return await act();
+        }
+        finally
+        {
+            await HoldAsync(peer);
+        }
+    }
+
+    private Task<JsonObject> HoldAsync(Peer peer, params string[] keys)
+    {
+        return peer.RequestAsync("hold keys", "keys_held",
+            new JsonObject { ["keys"] = new JsonArray(keys.Select(k => (JsonNode)k).ToArray()) }, ct);
+    }
+
+    private async Task OrderAsync(string designator, string thing)
+    {
+        await client.RequestAsync("thing order", "thing_order", new JsonObject { ["designator"] = designator, ["thing"] = thing }, ct);
+    }
+
+    private async Task DragAsync(string designator, string[] things)
+    {
+        await client.RequestAsync("drag order", "dragged",
+            new JsonObject { ["designator"] = designator, ["things"] = new JsonArray(things.Select(t => (JsonNode)t).ToArray()) }, ct);
+    }
+
+    private async Task DestroyAsync(params string[] names)
+    {
+        await host.RequestAsync("destroy", "destroyed",
+            new JsonObject { ["names"] = new JsonArray(names.Select(n => (JsonNode)n).ToArray()) }, ct);
+    }
+
+    // A killed pawn is gone too: what is left is its corpse.
+    private Task RunUntilGoneAsync(string thing)
+    {
+        return RunUntilStoppedAsync("gone", new JsonObject { ["thing"] = thing });
+    }
+
+    // The speed does not change what happens; at normal speed an hour can take minutes on a slow PC.
+    private Task RunTicksAsync(int count)
+    {
+        return RunUntilStoppedAsync("ticks", new JsonObject { ["count"] = count }, "Superfast");
     }
 
     // Chooses the client's menu option, then waits until both peers have each item forbidden and marked as given.
@@ -356,9 +570,26 @@ internal sealed class AllowToolSuite : CompatSuite
         return new JsonObject { ["name"] = name, ["def"] = def, ["count"] = count, ["dx"] = dx, ["dz"] = dz };
     }
 
+    private static JsonNode[] StackItems()
+    {
+        return
+        [
+            HaulItem("far knife", "MeleeWeapon_Knife", 1, -12, 1),
+            HaulItem("wood", "WoodLog", 20, -8, -2),
+            HaulItem("steel", "Steel", 20, -5, 2),
+        ];
+    }
+
     private static JsonObject Marks(string[] names)
     {
         return new JsonObject { ["marks"] = new JsonArray(names.Select(n => (JsonNode)n).ToArray()) };
+    }
+
+    private static JsonObject Hauling(string[] names)
+    {
+        var request = Marks(names);
+        request["hauling"] = new JsonObject { ["pawn"] = Hauler };
+        return request;
     }
 
     private static JsonObject PartyHunt()
@@ -383,7 +614,12 @@ internal sealed class AllowToolSuite : CompatSuite
 
     private static bool IsMarked(JsonObject report, string name)
     {
-        return Mark(report, name)["designations"]!.AsArray().Any(d => (string?)d == HaulUrgently);
+        return HasOrder(report, name, HaulUrgently);
+    }
+
+    private static bool HasOrder(JsonObject report, string name, string designation)
+    {
+        return Mark(report, name)["designations"]!.AsArray().Any(d => (string?)d == designation);
     }
 
     private static bool IsHunting(JsonObject report)
