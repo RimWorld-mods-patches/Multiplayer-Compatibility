@@ -236,12 +236,16 @@ namespace Multiplayer.Compat
         private static AccessTools.FieldRef<object, string> processIdField;
         private static AccessTools.FieldRef<object, Def> processDefField;
         private static AccessTools.FieldRef<object, int> processTargetCountField;
+        private static AccessTools.FieldRef<object, int> processCountField;
+        private static AccessTools.FieldRef<object, BillRepeatModeDef> processRepeatModeField;
+        private static AccessTools.FieldRef<object, QualityCategory> processQualityToOutputField;
         private static AccessTools.FieldRef<object, float> processProgressField;
         private static AccessTools.FieldRef<object, bool> processSuspendedField;
         // ProcessStack
         private static FastInvokeHandler processStackAddProcessMethod;
         private static FastInvokeHandler processStackNotifyProcessChangeMethod;
         private static AccessTools.FieldRef<object, IList> processStackProcessesField;
+        private static AccessTools.FieldRef<object, object> processStackCurrentProcessField;
         // ProcessUtility
         private static AccessTools.FieldRef<IDictionary> processUtilityClipboardField;
 
@@ -263,7 +267,8 @@ namespace Multiplayer.Compat
             MpCompat.RegisterLambdaMethod(type, "Settings", MethodType.Getter, 0);
             // Extract at current quality (0), and debug: finish in 10 ticks (3), advance progress 1 day (4), empty wastepacks (5).
             // 2 is newly added for overclock 
-            MpCompat.RegisterLambdaMethod(type, nameof(ThingComp.CompGetGizmosExtra), 0);
+            // The closure also holds the copied processes for paste, which this button does not use.
+            MpCompat.RegisterLambdaDelegate(type, nameof(ThingComp.CompGetGizmosExtra), ["<>4__this"], 0);
             MpCompat.RegisterLambdaDelegate(type, nameof(ThingComp.CompGetGizmosExtra), 3, 4, 5).SetDebugOnly();
             // Handle paste (1) gizmo differently, since we need to also sync the clipboard.
             MpCompat.harmony.Patch(MpMethodUtil.GetLambda(type, nameof(ThingComp.CompGetGizmosExtra), lambdaOrdinal: 1),
@@ -276,13 +281,18 @@ namespace Multiplayer.Compat
             processIdField = AccessTools.FieldRefAccess<string>(type, "id");
             processDefField = AccessTools.FieldRefAccess<Def>(type, "def");
             processTargetCountField = AccessTools.FieldRefAccess<int>(type, "targetCount");
+            processCountField = AccessTools.FieldRefAccess<int>(type, "processCount");
+            processRepeatModeField = AccessTools.FieldRefAccess<BillRepeatModeDef>(type, "repeatMode");
+            processQualityToOutputField = AccessTools.FieldRefAccess<QualityCategory>(type, "qualityToOutput");
             processProgressField = AccessTools.FieldRefAccess<float>(type, "progress");
             processSuspendedField = AccessTools.FieldRefAccess<bool>(type, "suspended");
             MP.RegisterSyncWorker<object>(SyncProcess, type, true);
             // Called (together with delete on process stack) when deleting. Other places this is called from don't matter.
             MP.RegisterSyncMethod(type, "ResetProcess");
-            // Make x (0), make forever (1)
-            MpCompat.RegisterLambdaMethod(type, "Options", MethodType.Getter, 0, 1);
+            // Do x times (0), do until you have x (1), do forever (2)
+            MpCompat.RegisterLambdaMethod(type, "Options", MethodType.Getter, 0, 1, 2);
+            // Target quality, from awful (0) to legendary (6)
+            MpCompat.RegisterLambdaMethod(type, "QualitySelections", MethodType.Getter, 0, 1, 2, 3, 4, 5, 6);
             MP.RegisterSyncMethod(MpMethodUtil.MethodOf(SyncedProcessModifyTargetCountButton));
             MP.RegisterSyncMethod(MpMethodUtil.MethodOf(SyncedProcessSuspendButton));
             MpCompat.harmony.Patch(AccessTools.DeclaredMethod(type, "DoInterface"),
@@ -293,6 +303,11 @@ namespace Multiplayer.Compat
             processStackAddProcessMethod = MethodInvoker.GetHandler(AccessTools.DeclaredMethod(type, "AddProcess"));
             processStackNotifyProcessChangeMethod = MethodInvoker.GetHandler(AccessTools.DeclaredMethod(type, "Notify_ProcessChange"));
             processStackProcessesField = AccessTools.FieldRefAccess<IList>(type, "processes");
+            processStackCurrentProcessField = AccessTools.FieldRefAccess<object>(type, "currentProcess");
+            // Chooses the current process when asked for it, and drawing the building, its gizmos or its tab asks too.
+            MpCompat.harmony.Patch(AccessTools.DeclaredPropertyGetter(type, "FirstCanDo"),
+                prefix: new HarmonyMethod(PreFirstCanDo),
+                postfix: new HarmonyMethod(PostFirstCanDo));
             MpCompat.harmony.Patch(AccessTools.DeclaredMethod(type, "Reorder"),
                 prefix: new HarmonyMethod(PreProcessStackReorder));
             // It's not easily possible to sync ProcessStack since it has no reference to its parent.
@@ -360,6 +375,22 @@ namespace Multiplayer.Compat
             offset = num - index;
         }
 
+        // Only what the interface shows may depend on when a player looks, not which process the building does next.
+        private static bool PreFirstCanDo(object ___currentProcess, ref object __result)
+        {
+            if (!MP.InInterface || ___currentProcess == null)
+                return true;
+
+            __result = ___currentProcess;
+            return false;
+        }
+
+        private static void PostFirstCanDo(object __instance, bool __runOriginal)
+        {
+            if (__runOriginal && MP.InInterface)
+                processStackCurrentProcessField(__instance) = null;
+        }
+
         private static bool PrePasteProcessesGizmo(object __instance)
         {
             if (!MP.IsInMultiplayer)
@@ -378,9 +409,8 @@ namespace Multiplayer.Compat
             if (clipboard[owner.parent.def] is not IList processes || processes.Count == 0)
                 return false;
 
-            // Rather than using the processes themselves, grab a list of their defs and target count
-            var list = processes.Cast<object>().Select(process => (processDefField(process), processTargetCountField(process))).ToList();
-            SyncedPasteProcesses(owner, list);
+            // The mod pastes normal quality with this gizmo, unlike with the button in the tab.
+            SyncedPasteProcesses(owner, CopiedProcesses(processes, _ => QualityCategory.Normal));
             return false;
         }
 
@@ -400,7 +430,13 @@ namespace Multiplayer.Compat
 
         #region ITab Patches
 
-        private static void SyncedPasteProcesses(ThingComp comp, List<(Def, int)> clipboard)
+        // Rather than using the processes themselves, grab a list of what the mod pastes of them.
+        private static List<(Def, BillRepeatModeDef, int, QualityCategory)> CopiedProcesses(IList processes, Func<object, QualityCategory> quality)
+            => processes.Cast<object>()
+                .Select(process => (processDefField(process), processRepeatModeField(process), processTargetCountField(process), quality(process)))
+                .ToList();
+
+        private static void SyncedPasteProcesses(ThingComp comp, List<(Def, BillRepeatModeDef, int, QualityCategory)> clipboard)
         {
             // Just in case
             if (clipboard.Empty())
@@ -412,8 +448,8 @@ namespace Multiplayer.Compat
             processes.Clear();
 
             // Add all the pasted processes.
-            foreach (var (process, targetCount) in clipboard) 
-                processStackAddProcessMethod(processStack, process, comp.parent, targetCount);
+            foreach (var (process, repeatMode, targetCount, quality) in clipboard)
+                processStackAddProcessMethod(processStack, process, comp.parent, repeatMode, targetCount, quality);
 
             // Probably not needed since the list is cleared? But
             // do the same as the mod and reset the progress to 0.
@@ -442,9 +478,7 @@ namespace Multiplayer.Compat
             if (clipboard[thing.def] is not IList processes || processes.Count == 0)
                 return false;
 
-            // Rather than using the processes themselves, grab a list of their defs and target count
-            var list = processes.Cast<object>().Select(process => (processDefField(process), processTargetCountField(process))).ToList();
-            SyncedPasteProcesses(comp, list);
+            SyncedPasteProcesses(comp, CopiedProcesses(processes, process => processQualityToOutputField(process)));
 
             return false;
         }
@@ -460,7 +494,8 @@ namespace Multiplayer.Compat
 
             if (targetCount == -1)
             {
-                processTargetCountField(process) = 0;
+                processRepeatModeField(process) = BillRepeatModeDefOf.RepeatCount;
+                processCountField(process) = 0;
                 targetCount = 1;
             }
             else if (targetCount > -1)
