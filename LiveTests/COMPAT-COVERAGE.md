@@ -1,8 +1,8 @@
 # Multiplayer Compatibility coverage
 
-Of the 60 most subscribed Workshop items on 2026-12-20, **24** have a dedicated suite.
-Eighteen exercise gameplay and six check loading only. The other 36 have suite tickets in the backlog.
-The 24 account for 58.5% of subscriptions within the top 60. A registered suite can still have failing or blocked cases.
+Of the 60 most subscribed Workshop items on 2026-12-20, **25** have a dedicated suite.
+Nineteen exercise gameplay and six check loading only. The other 35 have suite tickets in the backlog.
+The 25 account for 60.0% of subscriptions within the top 60. A registered suite can still have failing or blocked cases.
 
 Use `multiplayer-compat-livetests --help` to list suites and `--suite <name>` to run one.
 See [Running it](README.md#running-it) for setup.
@@ -65,7 +65,7 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
 | 25 | [Vanilla Ideology Expanded - Memes and Structures](https://steamcommunity.com/sharedfiles/filedetails/?id=2636329500) | 608,026 | yes | Ideology | [GitHub](https://github.com/Vanilla-Expanded/VanillaIdeologyExpanded-Memes) | `VanillaIdeologyMemes.cs` | — | Suite RIMW-160 |
 | 26 | [Vanilla Brewing Expanded](https://steamcommunity.com/sharedfiles/filedetails/?id=2186560858) | 606,196 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaBrewingExpanded) | `VanillaBrewingExpanded.cs` | — | Suite RIMW-161 |
 | 27 | [Vanilla Psycasts Expanded](https://steamcommunity.com/sharedfiles/filedetails/?id=2842502659) | 605,584 | yes | Royalty | [GitHub](https://github.com/Vanilla-Expanded/VanillaPsycastsExpanded) | `VanillaPsycastsExpanded.cs` | — | Suite RIMW-162 |
-| 28 | [Vanilla Social Interactions Expanded](https://steamcommunity.com/sharedfiles/filedetails/?id=2439736083) | 583,921 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaSocialInteractionsExpanded) | `VanillaSocialInteractions.cs` | — | Suite RIMW-163 |
+| 28 | [Vanilla Social Interactions Expanded](https://steamcommunity.com/sharedfiles/filedetails/?id=2439736083) | 583,921 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaSocialInteractionsExpanded) | `VanillaSocialInteractions.cs` | vanilla-social-interactions-expanded | Suite RIMW-163 |
 | 29 | [RPG Style Inventory Revamped](https://steamcommunity.com/sharedfiles/filedetails/?id=2478833213) | 581,253 | yes |  | [GitHub](https://github.com/catgirlfighter/-1.0-RPG-Style-Inventory-V3.0-) | `RPGStyleInventory.cs` | rpg-style-inventory, common-sense-rpg-inventory | Extend RIMW-36, `8224f7d` |
 | 30 | [Replace Stuff - Continued](https://steamcommunity.com/sharedfiles/filedetails/?id=3526354009) | 557,630 | yes |  | [GitHub](https://github.com/MemeGoddess/RimWorld-ReplaceStuff) | `ReplaceStuff.cs` | replace-stuff | Suite RIMW-18, fixed RIMW-94 through RIMW-98 |
 | 31 | [QualityBuilder](https://steamcommunity.com/sharedfiles/filedetails/?id=754637870) | 521,966 | no |  | [GitHub (continuation)](https://github.com/pkp24/QualityBuilder) | `QualityBuilder.cs` | quality-builder | Suite RIMW-22, `72bacae`, open RIMW-91 and RIMW-72 |
@@ -127,6 +127,9 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
   notes. Dragging an order over an area, and holding Shift or Ctrl, have no case (RIMW-263).
 - `vfe-farming` (RIMW-152) runs the sprinkler with the players on one map and on two, as only a player who views
   its map sees its water. The runner downloads Farming and the framework from the Workshop.
+- `vanilla-social-interactions-expanded` (RIMW-163) covers what the mod remembers about pawns through a rejoin, the traits
+  and inspirations it gives, two of its settings (all fourteen sync the same way), teaching, venting to a friend and
+  building side by side. The mod's gatherings and memories of events have no case: the game starts them by itself in the tick.
 - `vfe-power` (RIMW-153) covers the violence generator's button and two of the mod's settings, a corpse's fuel and the
   solar output. The nuclear plant, whose two settings sync the same way, has no case.
 - `vehicle-framework` (RIMW-154) uses the vehicles of Vanilla Vehicles Expanded, which the runner downloads with the
@@ -138,7 +141,7 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
 - `common-sense-rpg-inventory` tests the unload controls with both mods active. In `mod-settings` (RIMW-31),
   Common Sense's SET10a and SET10b are blocked because the test meals already stay apart in vanilla.
 - Both game windows must be visible for the GUI cases in `vanilla-furniture-expanded`, `vanilla-hair-expanded`,
-  `vfe-pirates`, `vfe-factory` and `vqe-the-generator`. The framework's production overclock case uses a Factory
+  `vfe-pirates`, `vfe-factory`, `vanilla-social-interactions-expanded` and `vqe-the-generator`. The framework's production overclock case uses a Factory
   smelter. Ability autocast and the hire dialog still lack cases.
 
 ### Outside the top 60
