@@ -25,18 +25,19 @@ public static partial class Actions
     }
 
     /// <summary>
-    /// Adds to the harness's colonies report when the request names a type "settings" and its "fields". "own" then has
-    /// the values the fields have now. "shared" has the values they have while each colony is active, how many items
-    /// each named pawn has destroyed, and the hit points of each named item, null once it is gone.
+    /// Adds to the harness's colonies report when the request names a type "settings", which needs its "fields" too.
+    /// "own" then has the values the fields have now. "shared" has the values they have while each colony is active, how
+    /// many items each named pawn has destroyed, and the hit points of each named item, null once it is gone.
     /// </summary>
     private static void AddColonyItems(JsonElement request, Dictionary<string, object> own, Dictionary<string, object> shared)
     {
-        if ((request.ValueKind != JsonValueKind.Object) || (Str(request, "settings") == null)
-            || !request.TryGetProperty("fields", out var names))
+        if ((request.ValueKind != JsonValueKind.Object) || (Str(request, "settings") == null))
         {
             return;
         }
 
+        Require(request.TryGetProperty("fields", out var names) && (names.ValueKind == JsonValueKind.Array),
+            "\"settings\" needs \"fields\", the names of the fields to report");
         var type = AccessTools.TypeByName(Str(request, "settings"));
         Require(type != null, $"No type {Str(request, "settings")}; is its mod loaded?");
         var fields = names.EnumerateArray()
