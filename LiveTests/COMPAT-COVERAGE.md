@@ -1,8 +1,8 @@
 # Multiplayer Compatibility coverage
 
-Of the 60 most subscribed Workshop items on 2026-12-20, **23** have a dedicated suite.
-Seventeen exercise gameplay and six check loading only. The other 37 have suite tickets in the backlog.
-The 23 account for 56.5% of subscriptions within the top 60. A registered suite can still have failing or blocked cases.
+Of the 60 most subscribed Workshop items on 2026-12-20, **24** have a dedicated suite.
+Eighteen exercise gameplay and six check loading only. The other 36 have suite tickets in the backlog.
+The 24 account for 58.5% of subscriptions within the top 60. A registered suite can still have failing or blocked cases.
 
 Use `multiplayer-compat-livetests --help` to list suites and `--suite <name>` to run one.
 See [Running it](README.md#running-it) for setup.
@@ -54,7 +54,7 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
 | 14 | [Vanilla Furniture Expanded - Power](https://steamcommunity.com/sharedfiles/filedetails/?id=2062943477) | 902,819 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaFurnitureExpanded-Power) | `VanillaFurnitureExpandedPower.cs` | vfe-power | Suite RIMW-153 |
 | 15 | [Vanilla Events Expanded](https://steamcommunity.com/sharedfiles/filedetails/?id=1938420742) | 840,435 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaEventsExpanded) | `VanillaEventsExpanded.cs` | vanilla-events-expanded (load) | — |
 | 16 | [Vanilla Fishing Expanded](https://steamcommunity.com/sharedfiles/filedetails/?id=1914064942) | 818,123 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaFishingExpanded) | `VanillaFishingExpanded.cs` | vanilla-fishing-expanded (load) | `2a9b2f0` |
-| 17 | [Vehicle Framework](https://steamcommunity.com/sharedfiles/filedetails/?id=3014915404) | 807,821 | yes |  | [GitHub](https://github.com/SmashPhil/Vehicle-Framework) | `VehicleFramework.cs` | — | Suite RIMW-154 |
+| 17 | [Vehicle Framework](https://steamcommunity.com/sharedfiles/filedetails/?id=3014915404) | 807,821 | yes |  | [GitHub](https://github.com/SmashPhil/Vehicle-Framework) | `VehicleFramework.cs` | vehicle-framework | Suite RIMW-154 |
 | 18 | [Hospitality](https://steamcommunity.com/sharedfiles/filedetails/?id=753498552) | 756,987 | no |  | [GitHub](https://github.com/OrionFive/Hospitality) | `Hospitality.cs` | — | Suite RIMW-155 |
 | 19 | [Vanilla Hair Expanded](https://steamcommunity.com/sharedfiles/filedetails/?id=1888705256) | 715,669 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaHairExpanded) | `VanillaHairExpanded.cs` | vanilla-hair-expanded | — |
 | 20 | [Dubs Bad Hygiene](https://steamcommunity.com/sharedfiles/filedetails/?id=836308268) | 670,428 | yes |  | [GitHub](https://github.com/Dubwise56/Dubs-Bad-Hygiene) | `BadHygiene.cs` | dubs-bad-hygiene | — |
@@ -125,6 +125,12 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
   its map sees its water. The runner downloads Farming and the framework from the Workshop.
 - `vfe-power` (RIMW-153) covers the violence generator's button and two of the mod's settings, a corpse's fuel and the
   solar output. The nuclear plant, whose two settings sync the same way, has no case.
+- `vehicle-framework` (RIMW-154) uses the vehicles of Vanilla Vehicles Expanded, which the runner downloads with the
+  mod: fuel, crew, driving, cargo, the turret, paint, roads, vehicle caravans, three of the settings, what the world costs
+  vehicles on a new day, and flying, also to trade, visit, attack and land at a site, and while the players view
+  different maps. The mod's release build has fishing switched off, so the fishing cases switch it on themselves.
+  Garage doors are RIMW-158, the settings of single vehicles RIMW-253. Upgrades have no case, as no vehicle of either
+  mod has any.
 - `common-sense-rpg-inventory` tests the unload controls with both mods active. In `mod-settings` (RIMW-31),
   Common Sense's SET10a and SET10b are blocked because the test meals already stay apart in vanilla.
 - Both game windows must be visible for the GUI cases in `vanilla-furniture-expanded`, `vanilla-hair-expanded`,

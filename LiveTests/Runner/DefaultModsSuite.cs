@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-299: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// A player's own mod list, in its load order: the host and the client start with every mod, compat initializes for
 /// each mod it patches, and the colony runs for an in-game hour on both. Any error a game logs while loading or

@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-321: nice to have with the next update of this suite: wait and pause in one request
+// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Vanilla Furniture Expanded - Power. Its violence generator takes fuel from fresh human corpses nearby and has an
 /// on/off button, which compat syncs. The mod's settings, which each player has their own of, decide in the tick how

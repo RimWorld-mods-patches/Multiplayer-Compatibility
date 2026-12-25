@@ -27,6 +27,7 @@ internal static partial class Suites
             "VEE", CompatSuite.VanillaExpanded("vanillaexpanded.vee", "Vanilla Events Expanded", "VanillaEventsExpanded"), CompatSuite.VanillaExpandedFramework),
         LoadOnlySuite.Define("vanilla-fishing-expanded", "Vanilla Fishing Expanded; its fish size menu needs a fishing zone",
             "VCEF", CompatSuite.VanillaExpanded("vanillaexpanded.vcef", "Vanilla Fishing Expanded", "VanillaFishingExpanded"), CompatSuite.VanillaExpandedFramework),
+        VehicleFrameworkSuite.Definition,
         VanillaHairExpandedSuite.Definition,
         DubsBadHygieneSuite.Definition,
         RpgStyleInventorySuite.Definition,

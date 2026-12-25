@@ -24,3 +24,6 @@ using System.Runtime.CompilerServices;
 
 //[assembly: AssemblyDelaySign(false)]
 //[assembly: AssemblyKeyFile("")]
+
+// Source_Referenced uses the internal helpers too.
+[assembly: InternalsVisibleTo("Multiplayer_Compat_Referenced")]

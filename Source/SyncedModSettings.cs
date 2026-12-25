@@ -43,6 +43,7 @@ internal sealed class SyncedModSettings
     // What the settings window reads and writes: the same settings, or those of a copy made for the window.
     private readonly Setting[] _windowSettings;
     private readonly bool _shared;
+    private readonly Func<bool> _savesOther;
     private readonly Action<Mod> _fieldsChanged;
     private readonly Action _installedChanged;
     private readonly Action _sharedChanged;
@@ -66,13 +67,14 @@ internal sealed class SyncedModSettings
     private bool _refused;
 
     private SyncedModSettings(string modId, Type modType, Setting[] settings, Setting[] windowSettings, bool shared,
-        Action<Mod> fieldsChanged, Action installedChanged, Action sharedChanged)
+        Func<bool> savesOther, Action<Mod> fieldsChanged, Action installedChanged, Action sharedChanged)
     {
         _modId = modId;
         _modType = modType;
         _settings = settings;
         _windowSettings = windowSettings ?? settings;
         _shared = shared;
+        _savesOther = savesOther;
         _fieldsChanged = fieldsChanged;
         _installedChanged = installedChanged;
         _sharedChanged = sharedChanged;
@@ -81,7 +83,7 @@ internal sealed class SyncedModSettings
 
     /// <summary>
     /// Takes over the given settings of a mod, which must be all it saves: its settings file is not written during a
-    /// multiplayer game.
+    /// multiplayer game, except for <paramref name="savesOther"/>.
     /// </summary>
     /// <param name="content">The mod.</param>
     /// <param name="modType">Its Mod class, whose settings window changes the settings.</param>
@@ -95,11 +97,16 @@ internal sealed class SyncedModSettings
     /// replaced others or on leaving the game. It does not run around a draw of the window, whose fields may hold a
     /// change that is not made yet. It runs on colony switches, inside the tick, so it must be cheap.
     /// </param>
+    /// <param name="savesOther">
+    /// Whether the mod is writing its file for something else it keeps there, which stays each player's own. The file is
+    /// then written, with the player's own values of the given settings. Only for what a player would miss: a file that
+    /// differs from the host's makes Multiplayer stop the player's next join to ask about it.
+    /// </param>
     /// <returns>The mod's settings, to read a colony's values from.</returns>
     public static SyncedModSettings Register(ModContentPack content, Type modType, Setting[] settings,
-        Action<Mod> fieldsChanged = null, Action installedChanged = null)
+        Action<Mod> fieldsChanged = null, Action installedChanged = null, Func<bool> savesOther = null)
     {
-        return Register(content, modType, settings, null, false, fieldsChanged, installedChanged, null);
+        return Register(content, modType, settings, null, false, savesOther, fieldsChanged, installedChanged, null);
     }
 
     /// <summary>
@@ -124,11 +131,12 @@ internal sealed class SyncedModSettings
     public static SyncedModSettings RegisterShared(ModContentPack content, Type modType, Setting[] settings,
         Setting[] windowSettings, Action installedChanged, Action changed)
     {
-        return Register(content, modType, settings, windowSettings, true, null, installedChanged, changed);
+        return Register(content, modType, settings, windowSettings, true, null, null, installedChanged, changed);
     }
 
     private static SyncedModSettings Register(ModContentPack content, Type modType, Setting[] settings,
-        Setting[] windowSettings, bool shared, Action<Mod> fieldsChanged, Action installedChanged, Action sharedChanged)
+        Setting[] windowSettings, bool shared, Func<bool> savesOther, Action<Mod> fieldsChanged,
+        Action installedChanged, Action sharedChanged)
     {
         if (Mods.Count == 0)
         {
@@ -136,8 +144,8 @@ internal sealed class SyncedModSettings
         }
 
         var id = content.ModMetaData.PackageIdNonUnique.ToLowerInvariant();
-        var mod = new SyncedModSettings(id, modType, settings, windowSettings, shared, fieldsChanged, installedChanged,
-            sharedChanged);
+        var mod = new SyncedModSettings(id, modType, settings, windowSettings, shared, savesOther, fieldsChanged,
+            installedChanged, sharedChanged);
         Mods.Add(mod);
         MpCompat.harmony.Patch(AccessTools.DeclaredMethod(modType, nameof(Mod.DoSettingsWindowContents)),
             prefix: new HarmonyMethod(typeof(SyncedModSettings), nameof(PreDraw)),
@@ -192,7 +200,8 @@ internal sealed class SyncedModSettings
         Patch(client + "Multiplayer", "StopMultiplayer", nameof(PostStopMultiplayer));
         MpCompat.harmony.Patch(
             AccessTools.DeclaredMethod(typeof(LoadedModManager), nameof(LoadedModManager.WriteModSettings)),
-            prefix: new HarmonyMethod(typeof(SyncedModSettings), nameof(PreWriteModSettings)));
+            prefix: new HarmonyMethod(typeof(SyncedModSettings), nameof(PreWriteModSettings)),
+            finalizer: new HarmonyMethod(typeof(SyncedModSettings), nameof(PostWriteModSettings)));
 
         MP.RegisterSyncMethod(typeof(SyncedModSettings), nameof(ChangeSettings));
         MP.RegisterSyncMethod(typeof(SyncedModSettings), nameof(ChangeSharedSettings)).SetHostOnly();
@@ -510,10 +519,12 @@ internal sealed class SyncedModSettings
         _installedChanged?.Invoke();
     }
 
-    // The settings window writes the settings as it closes. During the game the fields hold a colony's values, which
-    // must not reach the player's own file.
-    private static bool PreWriteModSettings(ModSettings settings)
+    // The settings window writes the settings as it closes, and a mod may do so at any time. During the game the fields
+    // hold a colony's values, which must not reach the player's own file. It is written only for what else a mod keeps
+    // there, and then with the player's values.
+    private static bool PreWriteModSettings(ModSettings settings, out (SyncedModSettings Mod, object[] Fields)? __state)
     {
+        __state = null;
         var mod = ModOf(settings?.Mod);
         if (mod?._default == null)
         {
@@ -521,7 +532,24 @@ internal sealed class SyncedModSettings
         }
 
         mod.SendEdits(Find.FactionManager.OfPlayer);
-        return false;
+        if (mod._savesOther?.Invoke() != true)
+        {
+            return false;
+        }
+
+        // Not simply the colony's values: a window that is drawing may hold a change that was not read yet.
+        __state = (mod, mod._settings.Select(s => s.Read()).ToArray());
+        mod.WriteFields(mod._personal);
+        return true;
+    }
+
+    // A finalizer, so the fields get their values back even if the file can't be written.
+    private static void PostWriteModSettings((SyncedModSettings Mod, object[] Fields)? __state)
+    {
+        if (__state is var (mod, fields))
+        {
+            mod.WriteFields(fields);
+        }
     }
 
     private static SyncedModSettings ModOf(Mod mod)
