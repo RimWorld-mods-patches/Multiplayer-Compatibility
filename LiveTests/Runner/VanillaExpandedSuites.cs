@@ -277,6 +277,7 @@ internal sealed class VfeFactorySuite(Peer hostPeer, Peer clientPeer, Cancellati
     protected override string Prefix => "VEFP";
     // The overclock patch is the framework's; Factory itself has no compat patch.
     protected override string[] CompatFor => [VanillaExpandedFramework.PackageId];
+    protected override bool ResyncAfterFailure => true;
 
     private static string? Multiplier(XElement smelter) => Value(smelter, "overclockMultiplier");
 
@@ -290,5 +291,108 @@ internal sealed class VfeFactorySuite(Peer hostPeer, Peer clientPeer, Cancellati
             return new JsonObject { ["set"] = set.DeepClone(), ["both"] = Arr(await WaitThings(t => Multiplier(t["smelter"]) == "1.5")) };
         }),
         new("VEFP03", "Save/reload keeps the overclock", () => SaveReloadKeeps(("smelter", "overclockMultiplier"))),
+        new("VEFP04", "Client overclocks a smelter at work and closes the window: it finishes sooner, at the same tick for both", OverclockAtWorkAsync),
+        new("VEFP05", "Host and client overclock the same smelter at work, each in their own window, and close them one after the other", OverclockTogetherAsync),
+        new("VEFP06", "Client overclocks a smelter at work and sets it back: the time left is as before", OverclockAndBackAsync),
     ];
+
+    private async Task<JsonNode> OverclockAtWorkAsync()
+    {
+        var before = await StartSmelterAsync();
+        await PressLabel(client, Factory, "VFEFactory_Overclock");
+        await OverclockAsync(client, 1.5f);
+        await CloseAsync(client);
+        var after = await FactoryAsync();
+        RequireTime(before, after, 1.5, 0);
+
+        await RunUntilStoppedAsync("factory finished", new JsonObject { ["within"] = Left(after) + 500 }, "Ultrafast");
+        var end = await FactoryAsync();
+        return end["finished"]!.AsArray().Count == 1 && (int)end["steel"]! == 15
+            ? Evidence(before, after, end)
+            : throw new CaseFailure("The smelter did not put out 15 steel once", Evidence(before, after, end));
+    }
+
+    private async Task<JsonNode> OverclockTogetherAsync()
+    {
+        var before = await StartSmelterAsync();
+        await PressLabel(client, Factory, "VFEFactory_Overclock");
+        await PressLabel(host, Factory, "VFEFactory_Overclock");
+        await OverclockAsync(client, 1.5f);
+        await OverclockAsync(host, 2f);
+        await CloseAsync(client);
+        var first = await FactoryAsync();
+        // In single player the window pauses the game. Here the smelter works on while the host still has theirs open.
+        await RunAsync(GenRareTicks);
+        var worked = await FactoryAsync();
+        await CloseAsync(host);
+        var second = await FactoryAsync();
+        RequireTime(before, first, 2, 0);
+        RequireTime(before, worked, 2, GenRareTicks);
+        RequireTime(before, second, 2, GenRareTicks);
+        return Evidence(before, first, worked, second);
+    }
+
+    private async Task<JsonNode> OverclockAndBackAsync()
+    {
+        var before = await StartSmelterAsync();
+        await PressLabel(client, Factory, "VFEFactory_Overclock");
+        await OverclockAsync(client, 1.5f);
+        await OverclockAsync(client, 1f);
+        await CloseAsync(client);
+        var after = await FactoryAsync();
+        RequireTime(before, after, 1, 0);
+        return Evidence(before, after);
+    }
+
+    // A powered smelter that has worked on its first process for at least one rare tick, just after such a tick.
+    private async Task<JsonNode> StartSmelterAsync()
+    {
+        var id = (int)(await host.RequestAsync("factory layout", "factory_layout", new JsonObject(), ct))["id"]!;
+        // Until then the client still has the smelter of the case before, or none.
+        await FactoryAsync(f => (int)f["id"]! == id);
+        await client.RequestAsync("processor menu", "processor_menu", new JsonObject { ["thing"] = Factory, ["menu"] = "add", ["index"] = 0 }, ct);
+        await FactoryAsync(f => (string?)f["process"] == "VFEFactory_SmeltMetalFromSlag");
+        await host.RequestAsync("fill processor", "processor_filled", new JsonObject { ["thing"] = Factory }, ct);
+        await RunAsync(GenRareTicks + 10);
+        await RunUntilStoppedAsync("after rare tick",
+            new JsonObject { ["thing"] = Factory, ["ticks"] = 10, ["within"] = 2 * GenRareTicks }, "Ultrafast");
+        return await FactoryAsync(f => Left(f) > 0 && Left(f) < (int)f["ticks"]!);
+    }
+
+    private const string Factory = "factory";
+
+    // How often a smelter works, in ticks.
+    private const int GenRareTicks = 250;
+
+    private async Task OverclockAsync(Peer peer, float multiplier)
+    {
+        await GuiWindow(peer, Overclock, "building.overclockMultiplier", multiplier);
+        await FactoryAsync(f => (float)f["overclock"]! == multiplier);
+    }
+
+    private Task CloseAsync(Peer peer) => Invoke(peer, Overclock, "Close", ["false"], on: "window");
+
+    private Task RunAsync(int ticks) =>
+        RunUntilStoppedAsync("ticks", new JsonObject { ["count"] = ticks, ["within"] = ticks + 60 }, "Ultrafast");
+
+    // The smelter, once both peers agree on it and the condition holds.
+    private async Task<JsonNode> FactoryAsync(Func<JsonNode, bool>? condition = null)
+    {
+        var pair = await WaitPeersAsync(new JsonObject { [Factory] = true }, [], r => r["state"]![Factory] is { } f && (condition == null || condition(f)));
+        return pair[0]["state"]![Factory]!.DeepClone();
+    }
+
+    private static int Left(JsonNode factory) => (int)factory["ticks_left"]!;
+
+    // Each change cuts both times to whole ticks.
+    private static void RequireTime(JsonNode before, JsonNode after, double overclock, int worked)
+    {
+        var (left, ticks) = (Left(before) / overclock - worked, (int)before["ticks"]! / overclock);
+        if (Math.Abs(Left(after) - left) > 2 || Math.Abs((int)after["ticks"]! - ticks) > 2)
+        {
+            throw new CaseFailure($"At {overclock:P0} there should be {left:F0} of {ticks:F0} ticks left", Evidence(before, after));
+        }
+    }
+
+    private static JsonArray Evidence(params JsonNode[] states) => new(states.Select(s => (JsonNode?)s.DeepClone()).ToArray());
 }

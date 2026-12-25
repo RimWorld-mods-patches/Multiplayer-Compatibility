@@ -141,8 +141,8 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
 - `common-sense-rpg-inventory` tests the unload controls with both mods active. In `mod-settings` (RIMW-31),
   Common Sense's SET10a and SET10b are blocked because the test meals already stay apart in vanilla.
 - Both game windows must be visible for the GUI cases in `vanilla-furniture-expanded`, `vanilla-hair-expanded`,
-  `vfe-pirates`, `vfe-factory`, `vanilla-brewing-expanded` and `vqe-the-generator`. The framework's production overclock case uses a Factory
-  smelter. Ability autocast and the hire dialog still lack cases.
+  `vfe-pirates`, `vfe-factory`, `vanilla-brewing-expanded` and `vqe-the-generator`. The framework's production overclock cases use a Factory
+  smelter, idle and at work. Ability autocast and the hire dialog still lack cases.
 
 ### Outside the top 60
 
