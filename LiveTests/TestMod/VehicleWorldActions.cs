@@ -36,7 +36,8 @@ public static partial class Actions
         StopConditions["vehicle caravan left"] = request =>
         {
             var tile = Int(request, "tile", -1);
-            return () => VehicleCaravans.Any(c => c.Tile.tileId != tile);
+            var orStopped = Flag(request, "or_stopped");
+            return () => VehicleCaravans.Any(c => c.Tile.tileId != tile || (orStopped && !(bool)ReadPath(c, "vehiclePather.Moving")));
         };
         StopConditions["flying"] = _ => () => Find.WorldObjects.AllWorldObjects.Any(o => o.GetType().Name == "AerialVehicleInFlight");
         StopConditions["new map"] = _ =>

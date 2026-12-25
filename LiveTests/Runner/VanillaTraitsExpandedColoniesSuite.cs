@@ -24,11 +24,7 @@ internal sealed class VanillaTraitsExpandedColoniesSuite : VanillaTraitsExpanded
 
     protected override string Prefix => "VTEC";
 
-    public override async Task RunAsync()
-    {
-        await host.EventAsync("multifaction", "multifaction_armed", ct);
-        await base.RunAsync();
-    }
+    protected override bool Multifaction => true;
 
     protected override IEnumerable<ModCase> ModCases()
     {
