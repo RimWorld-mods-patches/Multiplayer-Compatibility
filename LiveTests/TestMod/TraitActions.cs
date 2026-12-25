@@ -40,14 +40,33 @@ public static partial class Actions
             return () => from.Any(p => NamedThing(p.Key) is not Pawn { Spawned: true } pawn
                 || (pawn.CurJobDef == JobDefOf.Wait_Combat && pawn.Position != p.Value));
         };
+        StopConditions["order forgotten"] = request =>
+        {
+            var pawns = PawnsOf(request);
+            var dropped = (IDictionary)ReadPath(TraitsManager, "absentMindedWithLastDiscardedTick");
+            return () => pawns.Any(p => dropped.Contains(p) && (int)dropped[p] > 0 && p.CurJob is not { playerForced: true });
+        };
+        StopConditions["asleep"] = request =>
+        {
+            var pawns = PawnsOf(request);
+            return () => pawns.All(p => p.jobs.curDriver?.asleep ?? false);
+        };
+    }
+
+    private static object TraitsManager => AccessTools.Field("VanillaTraitsExpanded.TraitsManager:Instance").GetValue(null);
+
+    private static Pawn[] PawnsOf(System.Text.Json.JsonElement request)
+    {
+        return request.GetProperty("pawns").EnumerateArray().Select(n => (Pawn)NamedThing(n.GetString())).ToArray();
     }
 
     /// <summary>
     /// Lays out a case on open, cleared ground near the first map's centre on every peer, in place of the earlier one.
     /// "pawns" lists new colonists: "name", "trait" (their only trait), "dx", "dz" and "asleep". The others wait until they
     /// get an order. "rocks" lists rock to mine, designated already: "name", "dx", "dz". "mortars" lists loaded mortars in
-    /// the same way. "animals" is how many tame hares there are, and with "enemy" a stunned enemy stands on the site. For example
-    /// {"pawns": [{"name": "rebel", "trait": "VTE_Rebel", "dx": 0, "dz": 0}], "rocks": [{"name": "rock", "dx": 5, "dz": 0}]}.
+    /// the same way, and "weapons" revolvers. "animals" is how many tame hares there are, and with "enemy" a stunned enemy
+    /// stands on the site. For example {"pawns": [{"name": "rebel", "trait": "VTE_Rebel", "dx": 0, "dz": 0}], "rocks":
+    /// [{"name": "rock", "dx": 5, "dz": 0}]}.
     /// </summary>
     [DebugAction(Category, "Live: trait layout", allowedGameStates = AllowedGameStates.PlayingOnMap)]
     public static void TraitLayoutRequest()
@@ -93,6 +112,15 @@ public static partial class Actions
                 mortar.gun.TryGetComp<CompChangeableProjectile>().LoadShell(DefDatabase<ThingDef>.GetNamed("Shell_HighExplosive"), 1);
                 mortar.TryGetComp<CompRefuelable>()?.Refuel(1);
                 Named.ids[Str(entry, "name")] = mortar.thingIDNumber;
+            }
+        }
+
+        if (layout.TryGetProperty("weapons", out var weapons))
+        {
+            foreach (var entry in weapons.EnumerateArray())
+            {
+                var weapon = GenSpawn.Spawn(DefDatabase<ThingDef>.GetNamed("Gun_Revolver"), center + Offset(entry), map);
+                Named.ids[Str(entry, "name")] = weapon.thingIDNumber;
             }
         }
 
@@ -204,8 +232,32 @@ public static partial class Actions
     }
 
     /// <summary>
+    /// With "on", gives the mod's list of jobs that it never remembers as an order the content it has with Royalty and
+    /// Biotech, on this peer. Without them some of these jobs are missing and leave an empty entry, and by luck that one also
+    /// stops the mod from remembering an order that ended at once. With "on" false the empty entry is back.
+    /// </summary>
+    [DebugAction(Category, "Live: orders as with dlc", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+    public static void OrdersAsWithDlc()
+    {
+        var excluded = (HashSet<JobDef>)AccessTools.Field("VanillaTraitsExpanded.TryTakeOrderedJob_Patch:jobsToExclude").GetValue(null);
+        var on = Flag(Request(), "on");
+        // With the DLCs there is no empty entry to take out or put back.
+        if (on)
+        {
+            excluded.Remove(null);
+        }
+        else if (JobDefOf.BestowingCeremony == null || JobDefOf.Deathrest == null)
+        {
+            excluded.Add(null);
+        }
+
+        Emit("orders_as_with_dlc", new { on, jobs = excluded.Count });
+    }
+
+    /// <summary>
     /// Selects the colonist "pawn" on this peer and right-clicks the thing "on", which opens the game's own menu of orders.
-    /// Answers with its options. With "choose" it picks the order to do the work there or to man it; otherwise the menu stays open.
+    /// Answers with its options. With "choose" it picks the order to do the work there, to man it or to equip it; otherwise the
+    /// menu stays open.
     /// "chosen" says whether there was one: with "optional" there may be none, as for work the colonist does already.
     /// The menu asks for its options again and again while it is open.
     /// </summary>
@@ -225,7 +277,8 @@ public static partial class Actions
         var chosen = false;
         if (Flag(request, "choose"))
         {
-            var order = options.SingleOrDefault(o => !o.Disabled && (o.Label.StartsWith("Prioritize") || o.Label.StartsWith("Man ")));
+            var order = options.SingleOrDefault(o => !o.Disabled && (o.Label.StartsWith("Prioritize") || o.Label.StartsWith("Man ")
+                || o.Label.StartsWith("Equip ")));
             Require(order != null || Flag(request, "optional"), $"No order to work there: {string.Join(", ", labels)}");
             order?.Chosen(colonistOrdering: true, menu);
             chosen = order != null;
@@ -256,7 +309,7 @@ public static partial class Actions
 
     private static object TraitState()
     {
-        var manager = AccessTools.Field("VanillaTraitsExpanded.TraitsManager:Instance").GetValue(null);
+        var manager = TraitsManager;
         var forced = (IDictionary)ReadPath(manager, "forcedJobs");
         var dropped = (IDictionary)ReadPath(manager, "absentMindedWithLastDiscardedTick");
         return new
@@ -274,11 +327,14 @@ public static partial class Actions
                     target = pawn.CurJob?.targetA.Thing is { } target ? ThingName(target) : null,
                     forced = pawn.CurJob?.playerForced ?? false,
                     drafted = pawn.Drafted,
+                    weapon = pawn.equipment?.Primary?.def.defName,
                     asleep = pawn.jobs.curDriver?.asleep ?? false,
                     work_speed = pawn.RaceProps.Humanlike ? pawn.GetStatValue(StatDefOf.WorkSpeedGlobal) : 0f,
                     // Below this the dark slows work.
                     dark = pawn.Map.glowGrid.GroundGlowAt(pawn.Position) < 0.5f,
                     remembers_order = forced.Contains(pawn),
+                    // The game reuses the objects of ended jobs, so an order that ended can turn up as the current job.
+                    remembers_current_job = forced.Contains(pawn) && forced[pawn] == (object)pawn.CurJob,
                     dropped_order_at = dropped.Contains(pawn) ? (int)dropped[pawn] : 0,
                     animals_mood = thoughts.Where(t => t.def.defName == "VTE_AnimalsInColony").Sum(t => t.MoodOffset()),
                 };

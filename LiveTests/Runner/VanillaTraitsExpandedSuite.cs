@@ -2,8 +2,6 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
-// TODO RIMW-317: nice to have with the next update of this suite: wait and pause in one request
-// (RunUntilStoppedAsync). Don't run the suite only for this.
 /// <summary>
 /// Vanilla Traits Expanded: traits that react to a player's orders, to enemies and to the colony's animals. The orders are
 /// given with the game's own right-click menu. Mining rock that never breaks stands for work that lasts.
@@ -62,6 +60,10 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
             new("VTE09", "Client banishes an animal, before and after a rejoin; a menagerist's mood follows on both peers", AnimalsAsync),
             new("VTE10", "Client unticks traits in the mod's settings during the game; new colonists get the same traits on both peers",
                 SettingsAsync),
+            new("VTE11", "Client rejoins while absent-minded colonists follow orders, and drafts them; both peers stay alike",
+                DraftAfterRejoinAsync),
+            new("VTE12", "Client rejoins and orders absent-minded colonists to equip weapons at their feet, as with Royalty and Biotech; both peers stay alike",
+                EquipAfterRejoinAsync),
         ];
     }
 
@@ -102,7 +104,7 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
         var drafted = await PeersAsync();
         await WarmJoinAsync();
         var joined = await PeersAsync();
-        await RunForAsync(Hour + 100);
+        await RunForAsync(Hour + 100, "Superfast");
         var after = await PeersAsync();
         return Check(Slower(before, drafted, "rebel") && Slower(drafted, before, "submissive") && JsonNode.DeepEquals(drafted, joined)
                 && Slower(after, drafted, "rebel") && Slower(drafted, after, "submissive"),
@@ -135,14 +137,8 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
 
     private async Task<JsonNode> ForgetsAfterRejoinAsync()
     {
-        string[] names = ["one", "two", "three", "four"];
-        await LayOutAsync(names.Select((n, i) => Colonist(n, AbsentMinded, (2 * i) - 3)).ToArray(), rocks: 4);
-        for (var i = 0; i < names.Length; i++)
-        {
-            await MenuAsync(client, names[i], $"rock {i + 1}", choose: true);
-        }
-
-        await RunForAsync(30);
+        var names = FourNames;
+        await OrderToMineAsync();
         var before = await PeersAsync();
         await WarmJoinAsync();
         var joined = await PeersAsync();
@@ -151,11 +147,99 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
             : Check(false, "The rejoin changed the colonists", ("before", before), ("joined", joined));
     }
 
+    private static string[] FourNames => ["one", "two", "three", "four"];
+
+    private async Task OrderToMineAsync()
+    {
+        var names = FourNames;
+        await LayOutAsync(names.Select((n, i) => Colonist(n, AbsentMinded, (2 * i) - 3)).ToArray(), rocks: 4);
+        for (var i = 0; i < names.Length; i++)
+        {
+            await MenuAsync(client, names[i], $"rock {i + 1}", choose: true);
+        }
+
+        await RunForAsync(30);
+    }
+
+    // The game reuses the objects of ended jobs. A client that has just joined has none in store, so its colonist's next job
+    // is soon the very object the mod remembers as the order, and only that client then rolls for an order that ended.
+    private async Task<JsonNode> DraftAfterRejoinAsync()
+    {
+        await OrderToMineAsync();
+        await WarmJoinAsync();
+        foreach (var name in FourNames)
+        {
+            await DraftAsync(name);
+        }
+
+        return await OrdersEndAsync(p => (bool)p["drafted"]!);
+    }
+
+    // Such an order ends at once, before the mod remembers it. Without Royalty and Biotech the mod skips it by luck, so the
+    // case stands in for a game with them.
+    private async Task<JsonNode> EquipAfterRejoinAsync()
+    {
+        var names = FourNames;
+        await LayOutAsync(names.Select((n, i) => Colonist(n, AbsentMinded, (2 * i) - 3)).ToArray(), weapons: 4);
+        await RunForAsync(30);
+        await WarmJoinAsync();
+        await OrdersAsWithDlcAsync(true);
+        try
+        {
+            for (var i = 0; i < names.Length; i++)
+            {
+                await MenuAsync(client, names[i], $"weapon {i + 1}", choose: true);
+            }
+
+            return await OrdersEndAsync(p => p["weapon"] is not null && (string?)p["job"] != "Equip");
+        }
+        finally
+        {
+            await OrdersAsWithDlcAsync(false);
+        }
+    }
+
+    private async Task OrdersAsWithDlcAsync(bool on)
+    {
+        foreach (var peer in new[] { host, client })
+        {
+            await peer.RequestAsync("orders as with dlc", "orders_as_with_dlc", new JsonObject { ["on"] = on }, ct);
+        }
+    }
+
+    // The orders of the four end while the game is paused. Then it runs past the mod's next rolls, once a second.
+    private async Task<JsonNode> OrdersEndAsync(Func<JsonNode, bool> ended)
+    {
+        // Each peer's own report: a difference between them shows why the game desyncs, but the desync is what counts.
+        var reports = new JsonObject();
+        foreach (var peer in new[] { host, client })
+        {
+            await Until(async () =>
+            {
+                var traits = (await peer.RequestAsync("state", "state", TraitsRequest(), ct))["traits"]!.DeepClone().AsObject();
+                reports[peer.Role] = traits;
+                return FourNames.All(n => ended(Pawn(traits, n)));
+            }, 20, $"The orders did not end for the {peer.Role}");
+        }
+
+        try
+        {
+            await RunUntilStoppedAsync("ticks", new JsonObject { ["count"] = 180 }, timeoutSeconds: 60);
+            var after = await PeersAsync();
+            return Check(FourNames.All(n => ended(Pawn(after, n)) && !(bool)Pawn(after, n)["remembers_order"]!),
+                "The mod still remembers an order that ended", ("ended", reports), ("after", after));
+        }
+        catch (CaseFailure e)
+        {
+            throw new CaseFailure(e.Message, new JsonObject { ["ended"] = reports.DeepClone(), ["failure"] = e.Evidence?.DeepClone() });
+        }
+    }
+
     // Runs until one of the colonists has forgotten the order. The mod rolls once a second for each, but not
     // in the two hours after a colonist forgot one, which may have been an earlier order.
     private async Task<JsonNode> ForgetAsync(JsonObject ordered, Dictionary<string, string> orders)
     {
-        await RunAsync(t => orders.Keys.Any(n => Dropped(t, n) > 0 && !Forced(t, n)), timeoutSeconds: 600);
+        await RunUntilStoppedAsync("order forgotten", PawnsRequest(orders.Keys), "Superfast", timeoutSeconds: 600);
         await RunForAsync(120);
         var after = await PeersAsync();
         return Check(orders.All(o => Obeys(ordered, o.Key, o.Value) || Dropped(ordered, o.Key) > 0)
@@ -164,7 +248,7 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
     }
 
     // The mod rolls once a second for the orders in its list. A roll between the click and the order's arrival must find the
-    // same list in both games.
+    // same list in both games. So the orders come while the game runs, and the pause after them waits for nothing.
     private async Task<JsonNode> ReordersAsync()
     {
         string[] names = ["one", "two"];
@@ -210,7 +294,7 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
         }
 
         await LayOutAsync(pawns, rocks: 2);
-        await RunAsync(t => Asleep(t, "heavy") && Asleep(t, "light"));
+        await RunUntilStoppedAsync("asleep", PawnsRequest(["heavy", "light"]));
         var asleep = await PeersAsync();
         await MenuAsync(client, "heavy", "rock 1", choose: true);
         await MenuAsync(client, "light", "rock 2", choose: true);
@@ -236,10 +320,9 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
             await DraftAsync(name);
         }
 
-        // A drafted coward stands still, runs away and stands still again, 30 cells away at most. One that leaves the map
-        // instead gives up after 1000 ticks, much further away, or is gone.
-        await RunUntilStoppedAsync("drafted pawn elsewhere", new JsonObject { ["pawns"] = new JsonArray(names.Select(n => (JsonNode)n).ToArray()) },
-            timeoutSeconds: 240);
+        // A drafted coward stands still, runs away and stands still again, about 17 cells away on open ground; 35 is the limit.
+        // One that leaves the map instead gives up after 1000 ticks, much further away, or is gone.
+        await RunUntilStoppedAsync("drafted pawn elsewhere", PawnsRequest(names), timeoutSeconds: 600);
         var after = await PeersAsync();
         return Check(names.All(n => Present(after, n) && (bool)Pawn(after, n)["drafted"]! && Moved(before, after, n) <= 35)
                 && names.Any(n => Moved(before, after, n) > 0),
@@ -289,7 +372,7 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
         return traits.Select(t => (t, (JsonNode)on)).ToArray();
     }
 
-    private async Task LayOutAsync(JsonObject[] pawns, int rocks = 0, int mortars = 0, int animals = 0, bool enemy = false)
+    private async Task LayOutAsync(JsonObject[] pawns, int rocks = 0, int mortars = 0, int weapons = 0, int animals = 0, bool enemy = false)
     {
         // The game stops logging after 10000 messages, and with it the events the cases read.
         foreach (var peer in new[] { host, client })
@@ -308,6 +391,11 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
             ["mortars"] = new JsonArray(Enumerable.Range(0, mortars).Select(i => (JsonNode)new JsonObject
             {
                 ["name"] = $"mortar {i + 1}", ["dx"] = 2 + (3 * (i % 2)), ["dz"] = (5 * (i / 2)) - 3,
+            }).ToArray()),
+            // At the feet of four colonists.
+            ["weapons"] = new JsonArray(Enumerable.Range(0, weapons).Select(i => (JsonNode)new JsonObject
+            {
+                ["name"] = $"weapon {i + 1}", ["dx"] = -1, ["dz"] = (2 * i) - 3,
             }).ToArray()),
             ["animals"] = animals,
             ["enemy"] = enemy,
@@ -343,45 +431,14 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
         return Traits(pair[0]);
     }
 
-    private async Task RunForAsync(int ticks)
+    private Task RunForAsync(int ticks, string speed = "Normal")
     {
-        var start = (int)(await host.RequestAsync("state", "state", TraitsRequest(), ct))["tick"]!;
-        await RunReportAsync(r => (int)r["tick"]! >= start + ticks);
+        return RunUntilStoppedAsync("ticks", new JsonObject { ["count"] = ticks }, speed);
     }
 
-    private Task RunAsync(Func<JsonObject, bool> condition, int timeoutSeconds = 240)
+    private static JsonObject PawnsRequest(IEnumerable<string> names)
     {
-        return RunReportAsync(r => condition(r["traits"]!.AsObject()), timeoutSeconds);
-    }
-
-    // Checks both peers all along, so a desync, which stops the game, ends the wait at once.
-    private async Task RunReportAsync(Func<JsonObject, bool> condition, int timeoutSeconds = 240)
-    {
-        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
-        await host.InvokeAsync("resume", ct);
-        try
-        {
-            while (true)
-            {
-                await WaitPair();
-                var report = await host.RequestAsync("state", "state", TraitsRequest(), ct);
-                if (condition(report))
-                {
-                    return;
-                }
-
-                if (DateTime.UtcNow >= deadline)
-                {
-                    throw new CaseFailure("The host's state did not reach the condition: " + report.ToJsonString());
-                }
-
-                await Task.Delay(250, ct);
-            }
-        }
-        finally
-        {
-            await host.InvokeAsync("pause", ct);
-        }
+        return new JsonObject { ["pawns"] = new JsonArray(names.Select(n => (JsonNode)n).ToArray()) };
     }
 
     private static JsonObject TraitsRequest() => new() { ["traits"] = true };
