@@ -5,9 +5,9 @@ namespace LiveTests.Runner;
 
 /// <summary>
 /// Allow Tool: its allow-all and finish-off orders, the right-click menus of its order buttons, urgent hauling and its
-/// alert, drafted hunting, strip mining, and orders given with Shift held. The client alone acts, and the host only lays a
-/// case out; in AT14 it also holds Shift. "Visible" in a menu means what the client's camera shows, so in AT07 the host looks
-/// at another part of the map.
+/// alert, drafted hunting, strip mining, and orders given with Shift or Ctrl held. The client alone acts, and the host only
+/// lays a case out; in AT14 it also holds Shift, then Ctrl. "Visible" in a menu means what the client's camera shows, so in
+/// AT07 the host looks at another part of the map.
 /// </summary>
 internal sealed class AllowToolSuite : CompatSuite
 {
@@ -51,6 +51,8 @@ internal sealed class AllowToolSuite : CompatSuite
     private static readonly string[] _stacks = ["far knife", "wood", "steel"];
 
     private static readonly string[] _trees = ["west tree", "middle tree", "east tree"];
+
+    private static readonly string[] _crops = ["west rice", "middle rice", "east rice"];
 
     // No stockpile of the suite takes them.
     private static readonly string[] _unstorable = ["loose cloth", "loose silver"];
@@ -97,7 +99,8 @@ internal sealed class AllowToolSuite : CompatSuite
             new("AT12", "When made to look, the alert about urgent hauling without storage lists the marked things for both "
                 + "players after an order while paused, and after a reload", StorageAlertAsync),
             new("AT13", "Client marks a downed colonist to finish off, holding Shift; both peers have the order", FinishOffFriendAsync),
-            new("AT14", "Client marks trees with Harvest Fully Grown while the host holds Shift; both peers have the orders", HarvestAsync),
+            new("AT14", "Client marks trees with Harvest Fully Grown while the host holds Shift, then crops while the host holds "
+                + "Ctrl; both peers have the orders", HarvestAsync),
             new("AT15", "Client drags Haul Urgently over three stacks, holding Shift; the hauler goes at once, alike on both "
                 + "peers", DragHaulUrgentlyAsync),
         ];
@@ -356,7 +359,7 @@ internal sealed class AllowToolSuite : CompatSuite
         await host.RequestAsync("injure", "injured",
             new JsonObject { ["pawn"] = Friend, ["hediff"] = "Cut", ["severity"] = 1, ["downed"] = true }, ct);
         await WaitPeersAsync(Marks([Friend]), []);
-        var marked = await WhileHoldingShiftAsync(client, async () =>
+        var marked = await WhileHoldingAsync(client, "Shift", async () =>
         {
             await OrderAsync("AllowTool.Designator_FinishOff", Friend);
             return await WaitPeersAsync(Marks([Friend]), [], r => HasOrder(r, Friend, "FinishOffDesignation"));
@@ -366,20 +369,30 @@ internal sealed class AllowToolSuite : CompatSuite
         return Arr(marked);
     }
 
+    // With Shift held the tool takes only crops, and with Ctrl only trees, so the host's own keys would reject each order.
     private async Task<JsonNode> HarvestAsync()
     {
         await host.InvokeAsync("pause", ct);
+        return new JsonObject
+        {
+            ["trees"] = await HarvestWhileHostHoldsAsync("Shift", _trees, "Plant_TreeOak"),
+            ["crops"] = await HarvestWhileHostHoldsAsync("Control", _crops, "Plant_Rice"),
+        };
+    }
+
+    private async Task<JsonNode> HarvestWhileHostHoldsAsync(string modifier, string[] plants, string def)
+    {
         await host.RequestAsync("place plants", "plants_placed", new JsonObject
         {
-            ["names"] = new JsonArray(_trees.Select(t => (JsonNode)t).ToArray()), ["def"] = "Plant_TreeOak", ["dx"] = -4, ["dz"] = -12,
+            ["names"] = new JsonArray(plants.Select(p => (JsonNode)p).ToArray()), ["def"] = def, ["dx"] = -4, ["dz"] = -12,
         }, ct);
-        await WaitPeersAsync(Marks(_trees), []);
-        var marked = await WhileHoldingShiftAsync(host, async () =>
+        await WaitPeersAsync(Marks(plants), []);
+        var marked = await WhileHoldingAsync(host, modifier, async () =>
         {
-            await DragAsync("AllowTool.Designator_HarvestFullyGrown", _trees);
-            return await WaitPeersAsync(Marks(_trees), [], r => _trees.All(t => HasOrder(r, t, "HarvestPlant")));
+            await DragAsync("AllowTool.Designator_HarvestFullyGrown", plants);
+            return await WaitPeersAsync(Marks(plants), [], r => plants.All(p => HasOrder(r, p, "HarvestPlant")));
         });
-        await DestroyAsync(_trees);
+        await DestroyAsync(plants);
         return Arr(marked);
     }
 
@@ -393,7 +406,7 @@ internal sealed class AllowToolSuite : CompatSuite
         request["colonist_jobs"] = true;
         var before = await WaitPeersAsync(request, []);
         // The hauler can go by a name an earlier case gave it. The other colonists are drafted.
-        var dragged = await WhileHoldingShiftAsync(client, async () =>
+        var dragged = await WhileHoldingAsync(client, "Shift", async () =>
         {
             await DragAsync(HaulUrgentlyTool, _stacks);
             return await WaitPeersAsync(request, [], r => _stacks.All(s => IsMarked(r, s) && !IsForbidden(r, s))
@@ -462,12 +475,12 @@ internal sealed class AllowToolSuite : CompatSuite
     }
 
     // Both games must run what is meant to be ordered with the key held before it is released.
-    private async Task<JsonObject[]> WhileHoldingShiftAsync(Peer peer, Func<Task<JsonObject[]>> act)
+    private async Task<JsonObject[]> WhileHoldingAsync(Peer peer, string modifier, Func<Task<JsonObject[]>> act)
     {
-        var held = await HoldAsync(peer, "LeftShift");
-        if ((bool?)held["shift"] != true)
+        var held = await HoldAsync(peer, "Left" + modifier);
+        if ((bool?)held[modifier.ToLowerInvariant()] != true)
         {
-            throw new CaseFailure($"Allow Tool does not find Shift held on the {peer.Role}");
+            throw new CaseFailure($"Allow Tool does not find {modifier} held on the {peer.Role}");
         }
 
         try

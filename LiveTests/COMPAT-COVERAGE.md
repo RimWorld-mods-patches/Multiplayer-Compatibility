@@ -126,7 +126,7 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
   drafted hunting and strip mining. Strip mining leaves each player's own spacing in their copy of the world, which AT10
   notes. AT11 to AT15 (RIMW-263) cover the urgent hauling list over time, the "no storage" alert, and orders given by
   dragging or with Shift held. RimWorld 1.7 never calls `FixedUpdate`, from which the alert looks for things, so the
-  alert stays silent in play, and AT12 makes that call itself. Holding Ctrl has no case of its own; compat sends it together with Shift.
+  alert stays silent in play, and AT12 makes that call itself. In AT14 the host holds Shift, then Ctrl.
 - `vfe-farming` (RIMW-152) runs the sprinkler with the players on one map and on two, as only a player who views
   its map sees its water. The runner downloads Farming and the framework from the Workshop.
 - `vfe-power` (RIMW-153) covers the violence generator's button and two of the mod's settings, a corpse's fuel and the
