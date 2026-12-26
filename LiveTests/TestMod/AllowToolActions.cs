@@ -40,6 +40,7 @@ public static partial class Actions
         StateGroups["strip_mine_settings"] = _ => StripMineSettingsState();
         GuiHarmony.Patch(AccessTools.Method(typeof(Pawn_JobTracker), nameof(Pawn_JobTracker.StartJob)),
             prefix: new HarmonyMethod(typeof(Actions), nameof(NoteJob)));
+        RegisterAllowToolOrders();
     }
 
     private static void NoteJob(Pawn ___pawn, Job newJob)

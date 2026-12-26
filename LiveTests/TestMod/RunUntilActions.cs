@@ -32,6 +32,11 @@ public static partial class Actions
             var end = Find.TickManager.TicksGame + Int(request, "count", 0);
             return () => Find.TickManager.TicksGame >= end;
         };
+        StopConditions["gone"] = request =>
+        {
+            var name = Str(request, "thing");
+            return () => NamedThing(name) is not { Spawned: true };
+        };
     }
 
     /// <summary>

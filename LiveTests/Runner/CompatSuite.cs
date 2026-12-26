@@ -270,11 +270,20 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         });
     }
 
-    private async Task<JsonObject> Gui(Peer peer, JsonObject request)
+    private Task<JsonObject> Gui(Peer peer, JsonObject request)
+    {
+        return DrawnAsync(peer, "gui", "gui_set", request);
+    }
+
+    /// <summary>
+    /// Requests an action that answers once the peer's game has drawn, and is BLOCKED when the game draws nothing. The
+    /// action must reset the count that the harness's "gui status" reports.
+    /// </summary>
+    protected async Task<JsonObject> DrawnAsync(Peer peer, string action, string phase, JsonObject request)
     {
         try
         {
-            return await peer.RequestAsync("gui", "gui_set", request, ct);
+            return await peer.RequestAsync(action, phase, request, ct);
         }
         catch (TimeoutException)
         {
