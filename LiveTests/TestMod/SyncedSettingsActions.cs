@@ -134,8 +134,35 @@ public static partial class Actions
         controlDraws = 0;
         mouseHeld = Flag(request, "hold");
         HookControls();
+        // Counts what the game draws from here on, for the give up settings action.
+        HookGui();
+        guiEvents = 0;
+        lastGuiError = null;
         controlWindow = new Dialog_ModSettings(mod);
         Find.WindowStack.Add(controlWindow);
+    }
+
+    /// <summary>
+    /// Gives up the use settings request that has not been answered, if there is one: closes its window and drops the
+    /// steps left, so that the next request can start. Needs nothing to be drawn. Answers as the gui status action does,
+    /// with the OnGUI events since the request, and with how often its window was drawn and the control it waited for.
+    /// </summary>
+    [DebugAction(Category, "Live: give up settings", allowedGameStates = AllowedGameStates.Invalid)]
+    public static void GiveUpSettings()
+    {
+        var window = controlWindow;
+        var next = ControlSteps.Count > 0 ? ControlSteps.Peek().Control : null;
+        controlWindow = null;
+        controlWindowDrawing = false;
+        controlCloseState = null;
+        ControlSteps.Clear();
+        window?.Close(doCloseSound: false);
+        mouseHeld = false;
+        Emit("gui_status", new
+        {
+            events = guiEvents, error = lastGuiError, waiting = window != null, draws = controlDraws,
+            used = ControlsUsed.ToArray(), next,
+        });
     }
 
     private static void HookControls()
