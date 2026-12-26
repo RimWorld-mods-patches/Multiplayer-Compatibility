@@ -21,6 +21,7 @@ public static partial class Actions
     // What the running game waits for before it pauses, on the peer that was asked.
     private static Func<bool> stopWhen;
     private static string stopReason;
+    private static int stopLimit;
 
     private static void RegisterRunUntil()
     {
@@ -40,8 +41,8 @@ public static partial class Actions
 
     /// <summary>
     /// Runs the game at "speed" (Normal without one), pauses it as soon as "until" holds, one of
-    /// <see cref="StopConditions"/> with its own arguments, and then reports "run_stopped". "nothing" pauses at once and
-    /// forgets what an earlier request waited for.
+    /// <see cref="StopConditions"/> with its own arguments, and then reports "run_stopped". With "within" it also pauses
+    /// after that many ticks, and reports "late". "nothing" pauses at once and forgets what an earlier request waited for.
     /// </summary>
     [DebugAction(Category, "Live: run until", allowedGameStates = AllowedGameStates.Playing)]
     public static void RunUntil()
@@ -59,6 +60,7 @@ public static partial class Actions
         Require(System.Enum.TryParse(Str(request, "speed") ?? nameof(TimeSpeed.Normal), out TimeSpeed speed) && speed != TimeSpeed.Paused,
             "\"speed\" is Normal, Fast, Superfast or Ultrafast");
         stopWhen = StopConditions[stopReason](request.Clone());
+        stopLimit = Int(request, "within", 0) is > 0 and var within ? Find.TickManager.TicksGame + within : int.MaxValue;
         SetSpeed(speed);
     }
 
@@ -75,6 +77,10 @@ public static partial class Actions
         {
             StopNow();
         }
+        else if (Find.TickManager.TicksGame >= stopLimit)
+        {
+            StopNow(late: true);
+        }
         else
         {
             stopWhen = condition;
@@ -82,9 +88,9 @@ public static partial class Actions
     }
 
     // The ordinary pause, a command that both peers run at the same tick.
-    private static void StopNow()
+    private static void StopNow(bool late = false)
     {
         SetSpeed(TimeSpeed.Paused);
-        Emit("run_stopped", new { until = stopReason, tick = Find.TickManager.TicksGame });
+        Emit("run_stopped", new { until = stopReason, tick = Find.TickManager.TicksGame, late });
     }
 }

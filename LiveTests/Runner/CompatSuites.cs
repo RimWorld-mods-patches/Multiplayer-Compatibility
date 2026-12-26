@@ -35,6 +35,7 @@ internal static partial class Suites
         DubsMintMinimapSuite.Definition,
         RpgStyleInventorySuite.Definition,
         CommonSenseRpgInventorySuite.Definition,
+        VanillaSocialInteractionsSuite.Definition,
         QualityBuilderSuite.Definition,
         VfePiratesSuite.Definition,
         Insectoids2Suite.Definition,
