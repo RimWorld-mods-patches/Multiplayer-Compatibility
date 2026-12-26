@@ -124,12 +124,11 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
   has no case.
 - `allow-tool` (RIMW-33) covers one right-click menu option of each kind that compat treats differently, urgent hauling,
   drafted hunting and strip mining. Strip mining leaves each player's own spacing in their copy of the world, which AT10
-  notes. Dragging an order over an area, and holding Shift or Ctrl, have no case (RIMW-263).
+  notes. AT11 to AT15 (RIMW-263) cover the urgent hauling list over time, the "no storage" alert, and orders given by
+  dragging or with Shift held. RimWorld 1.7 never calls `FixedUpdate`, from which the alert looks for things, so the
+  alert stays silent in play, and AT12 makes that call itself. In AT14 the host holds Shift, then Ctrl.
 - `vfe-farming` (RIMW-152) runs the sprinkler with the players on one map and on two, as only a player who views
   its map sees its water. The runner downloads Farming and the framework from the Workshop.
-- `vanilla-social-interactions-expanded` (RIMW-163) covers what the mod remembers about pawns through a rejoin, the traits
-  and inspirations it gives, two of its settings (all fourteen sync the same way), teaching, venting to a friend and
-  building side by side. The mod's gatherings and memories of events have no case: the game starts them by itself in the tick.
 - `vfe-power` (RIMW-153) covers the violence generator's button and two of the mod's settings, a corpse's fuel and the
   solar output. The nuclear plant, whose two settings sync the same way, has no case.
 - `vehicle-framework` (RIMW-154) uses the vehicles of Vanilla Vehicles Expanded, which the runner downloads with the
@@ -138,10 +137,14 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
   different maps. The mod's release build has fishing switched off, so the fishing cases switch it on themselves.
   Garage doors are RIMW-158, the settings of single vehicles RIMW-253. Upgrades have no case, as no vehicle of either
   mod has any.
+- `vanilla-social-interactions-expanded` (RIMW-163) covers what the mod remembers about pawns through a rejoin, the traits
+  and inspirations it gives, two of its settings (all fourteen sync the same way), teaching, venting to a friend and
+  building side by side. The mod's gatherings and memories of events have no case: the game starts them by itself in the tick.
+  Both game windows must be visible for it.
 - `common-sense-rpg-inventory` tests the unload controls with both mods active. In `mod-settings` (RIMW-31),
   Common Sense's SET10a and SET10b are blocked because the test meals already stay apart in vanilla.
 - Both game windows must be visible for the GUI cases in `vanilla-furniture-expanded`, `vanilla-hair-expanded`,
-  `vfe-pirates`, `vfe-factory`, `vanilla-social-interactions-expanded` and `vqe-the-generator`. The framework's production overclock case uses a Factory
+  `vfe-pirates`, `vfe-factory` and `vqe-the-generator`. The framework's production overclock case uses a Factory
   smelter. Ability autocast and the hire dialog still lack cases.
 
 ### Outside the top 60
@@ -162,6 +165,10 @@ changes when the corresponding sync was removed.
 - **QualityBuilder** — QB10 reproduced a client-only map minimum quality on new blueprints (RIMW-91).
   QB09 passed. QB11 was blocked because the builder kept the reservation and no kick occurred.
   RIMW-72 separately tracks a suspected real-time cache divergence.
+- **Roads of the Rim** — compat has no patch for it yet, and its suite `roads-of-the-rim` (RIMW-21) tests the mod without one.
+  Adding a construction site (RR01), planning a road (RR02), and stopping work or removing a site (RR03) change only the
+  game of the player who does it. RIMW-261 tracks the patch. Asking an ally for help (RR04) passes, because Multiplayer
+  itself syncs the choices in the comms dialog.
 - **Replace Stuff** — RIMW-105 tracks the upstream fog report. RIMW-106 watches for new uses of unsaved delayed work.
   RIMW-141 tracks a test fixture change.
 
@@ -176,6 +183,7 @@ including the Smarter Construction cache fix (`ebee5cc`) and the Performance Opt
 | vanilla-expanded-framework | The animal draft gizmo moved out of the `Pawn.GetGizmos` postfix, so compat threw while patching it; the toggle itself stayed synced through Multiplayer's `Drafted` setter | `b0c4aa0` |
 | rpg-style-inventory | Dropping from the gear tab threw a NullReferenceException on every peer: the tab built by the sync worker has no `cachedPawn` | `8224f7d` |
 | allow-tool | Compat failed to load against the 1.7 port: the newer compiler captures the finish-off closure differently. AT04 then uses the finish-off menu option; with compat's registration removed it fails, because Multiplayer's own job sync loses the melee verb | `738a5ab` |
+| allow-tool | Four bugs in the patch. The list of urgent hauling was never made again with time, so an item allowed after the hauler had looked was not hauled. The "no storage" alert read that shared list and could find none. Finish Off and Harvest Fully Grown checked Shift and Ctrl on each player's own keyboard. Haul Urgently with Shift made only the dragging player's colonists look for a job. AT11 to AT15 cover them | RIMW-263 |
 | quality-builder | Compat failed to load against the 1.7 continuation: its quality menus' lambdas moved, the gizmo's into a closure over the selection and the designator's onto the designator itself, so the `<>c` classes compat looked for are gone. QB02, QB04 and QB06 each fail with their compat sync removed; without the designator's sync worker the quality picked for it is lost, because Multiplayer builds a new designator for each synced designation | `72bacae` |
 | common-sense-rpg-inventory, default-mods | Compat failed to load for Common Sense with RPG Style Inventory active: the 1.7 build moved its patches to `CommonSense.Patches`, so the gear-tab menu patch was not found, and the wander postfix compat patched for Unity's random numbers is gone (it no longer uses them). Then the unload mark reached the other peer on a checker comp created without its "was in inventory" flag, which Common Sense uses to put carried items back. CSRPG02 and CSRPG03 each fail with their compat sync removed | `408cb30` |
 | common-sense-rpg-inventory | Looking at a pawn's gear changed only the looking player's game: drawing a gear row asks Common Sense for the item's checker, which created the comp and set its "was in inventory" flag on that peer alone. In the interface compat now hands Common Sense a detached checker, and a synced change resolves it to the real comp on every peer; loading a save still creates the real one. CSRPG02 fails without it. CSRPG05–07 cover cancelling the unload of an overloaded colonist, which drops the item | `4db40fc` |
