@@ -161,10 +161,6 @@ changes when the corresponding sync was removed.
 - **QualityBuilder** — QB10 reproduced a client-only map minimum quality on new blueprints (RIMW-91).
   QB09 passed. QB11 was blocked because the builder kept the reservation and no kick occurred.
   RIMW-72 separately tracks a suspected real-time cache divergence.
-- **Roads of the Rim** — compat has no patch for it yet, and its suite `roads-of-the-rim` (RIMW-21) tests the mod without one.
-  Adding a construction site (RR01), planning a road (RR02), and stopping work or removing a site (RR03) change only the
-  game of the player who does it. RIMW-261 tracks the patch. Asking an ally for help (RR04) passes, because Multiplayer
-  itself syncs the choices in the comms dialog.
 - **Replace Stuff** — RIMW-105 tracks the upstream fog report. RIMW-106 watches for new uses of unsaved delayed work.
   RIMW-141 tracks a test fixture change.
 
@@ -186,6 +182,7 @@ including the Smarter Construction cache fix (`ebee5cc`) and the Performance Opt
 | vfe-security | Deploy and submerge moved only the presser's concealed barrier: compat's prefix did the transition itself and skipped the method body, where Multiplayer's sync is. Compat also logged an error looking for the turret attack prefix, which the 1.7 build made a postfix | `fb31a4e` |
 | misc-training | Repair changed the shooting range and its home-area cell on one peer. Auto-rearm also changed locally. The current cases are MT01 and MT02. | RIMW-41 (`7cfcf7c`) |
 | replace-stuff | The replace designator lost the chosen material. Fog checks depended on the viewed map and local toggle. Bridge cancellation read the local selection. A join could lose shelf storage settings. | RIMW-94 through RIMW-98 (`c6c74c8`) |
+| roads-of-the-rim | Compat had no patch for the mod. A construction site, its planned road, stopping work and removing a site changed only the game of the player who clicked (RR01 to RR03). Asking an ally for help (RR04) was equal already, because Multiplayer syncs the choices in the comms dialog. RR05 to RR11 cover the planning, the mod's settings and a day of work | RIMW-261 |
 
 ## Adding a suite
 

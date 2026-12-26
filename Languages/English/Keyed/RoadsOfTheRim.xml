@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<LanguageData>
+
+  <!-- On a construction site whose road a player has not finished planning. -->
+  <MpCompatRoadNotPlanned>The road is not planned yet. If nobody is planning it, remove the site.</MpCompatRoadNotPlanned>
+
+</LanguageData>

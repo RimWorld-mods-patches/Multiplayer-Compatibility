@@ -135,6 +135,7 @@ internal sealed class DefaultModsSuite : CompatSuite
         "sandy.rpgstyleinventory.avilmask.revamped",
         "petetimessix.simplesidearms",
         "dhultgren.smarterconstruction",
+        "mlie.roadsoftherim",
     ];
 
     private static ModRequirement Mod(string packageId, string name, long workshopId)
