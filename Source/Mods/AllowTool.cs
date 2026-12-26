@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
 using Multiplayer.API;
@@ -35,6 +36,16 @@ namespace Multiplayer.Compat
 
         // Designator_SelectSimilar
         private static Type selectSimilarType;
+
+        // Designator_HaulUrgently
+        private static Type _haulUrgentlyType;
+
+        // HaulUrgentlyCacheHandler
+        private static object _interfaceUrgentCache;
+        private static FastInvokeHandler _urgentHaulablesGetter;
+        private static FastInvokeHandler _clearUrgentCacheForMap;
+        private static FastInvokeHandler _clearUrgentCacheForAllMaps;
+        private static bool _urgentCacheUsesTicks;
 
         // Override for shift/control key press and visible map rect
         private static bool? shiftHeldState = null;
@@ -135,6 +146,24 @@ namespace Multiplayer.Compat
 
                 MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(Designator), nameof(Designator.Finalize)),
                     prefix: new HarmonyMethod(typeof(AllowTool), nameof(PostDesignatorFinalize)));
+
+                // These two check shift/control again when the order runs, so the order has to carry the state of the keys.
+                foreach (var name in new[] { "AllowTool.Designator_FinishOff", "AllowTool.Designator_HarvestFullyGrown" })
+                {
+                    MP.RegisterSyncWorker<object>(ShiftControlStateOnlySyncWorker, AccessTools.TypeByName(name), shouldConstruct: true);
+                }
+
+                // MP has no post-invoke for designators.
+                MpCompat.harmony.Patch(AccessTools.DeclaredMethod("Multiplayer.Client.AsyncTimeComp:HandleDesignator"),
+                    finalizer: new HarmonyMethod(typeof(AllowTool), nameof(ResetTemporaryState)));
+
+                // With shift held, hauling urgently makes the colonists look for a new job. MP sends an order for each thing in
+                // the dragged area, so the job check is a command of its own, sent once after them.
+                _haulUrgentlyType = AccessTools.TypeByName("AllowTool.Designator_HaulUrgently");
+                MpCompat.harmony.Patch(AccessTools.DeclaredMethod(_haulUrgentlyType, "FinalizeDesignationSucceeded"),
+                    prefix: new HarmonyMethod(typeof(AllowTool), nameof(PreHaulUrgentlySucceeded)),
+                    finalizer: new HarmonyMethod(typeof(AllowTool), nameof(PostHaulUrgentlySucceeded)));
+                MP.RegisterSyncMethod(typeof(AllowTool), nameof(CheckForJobOverrides));
             }
 
             #endregion
@@ -146,6 +175,22 @@ namespace Multiplayer.Compat
                 var type = AccessTools.TypeByName("AllowTool.HaulUrgentlyCacheHandler");
                 MpCompat.harmony.Patch(AccessTools.Method(type, "RecacheIfNeeded"),
                     prefix: new HarmonyMethod(typeof(AllowTool), nameof(DeterministicallyHandleReCaching)));
+
+                // Colonists choose jobs from the lists of the mod's own handler, so the interface gets a second handler.
+                _interfaceUrgentCache = Activator.CreateInstance(type);
+                var haulablesGetter = AccessTools.DeclaredMethod(type, "GetDesignatedAndHaulableThingsForMap");
+                _urgentHaulablesGetter = MethodInvoker.GetHandler(haulablesGetter);
+                MpCompat.harmony.Patch(haulablesGetter,
+                    prefix: new HarmonyMethod(typeof(AllowTool), nameof(UseInterfaceUrgentCache)));
+                var clearForMap = AccessTools.DeclaredMethod(type, "ClearCacheForMap");
+                _clearUrgentCacheForMap = MethodInvoker.GetHandler(clearForMap);
+                MpCompat.harmony.Patch(clearForMap,
+                    postfix: new HarmonyMethod(typeof(AllowTool), nameof(PostClearUrgentCacheForMap)));
+                var clearForAllMaps = AccessTools.DeclaredMethod(type, "ClearCacheForAllMaps");
+                _clearUrgentCacheForAllMaps = MethodInvoker.GetHandler(clearForAllMaps);
+                MpCompat.harmony.Patch(clearForAllMaps,
+                    postfix: new HarmonyMethod(typeof(AllowTool), nameof(PostClearUrgentCacheForAllMaps)));
+
                 type = AccessTools.Inner(type, "ThingsCacheEntry");
                 MpCompat.harmony.Patch(AccessTools.Method(type, "IsValid"),
                     prefix: new HarmonyMethod(typeof(AllowTool), nameof(ScaleReCachingTimerToTickSpeed)));
@@ -214,6 +259,13 @@ namespace Multiplayer.Compat
         {
             // Strip mine
             MP.RegisterSyncMethod(AccessTools.Method("AllowTool.Designator_StripMine:DesignateCells"));
+
+            // The "no storage" alert looks for things from FixedUpdate, which can also run while MP is not in the interface,
+            // such as during a long event. So its tracker always reads the interface's handler, whoever calls it.
+            var controller = AccessTools.PropertyGetter("AllowTool.AllowToolController:Instance").Invoke(null, []);
+            var handler = AccessTools.PropertyGetter(controller.GetType(), "HaulUrgentlyCache").Invoke(controller, []);
+            var tracker = AccessTools.DeclaredField(handler.GetType(), "noStorageTracker").GetValue(handler);
+            AccessTools.DeclaredField(tracker.GetType(), "cacheHandler").SetValue(tracker, _interfaceUrgentCache);
         }
 
         #endregion
@@ -255,7 +307,53 @@ namespace Multiplayer.Compat
             // In MP outside of synced commands we cancel the `Finalize` call, which means we also cancel `FinalizeDesignationSucceeded`.
             // This means that selecting the "select similar" designator fails, as it's selected from its reverse designator.
             if (selectSimilarType.IsInstanceOfType(__instance))
+            {
                 __instance.FinalizeDesignationSucceeded();
+            }
+            else if (_haulUrgentlyType.IsInstanceOfType(__instance))
+            {
+                SendJobOverridesIfShiftHeld();
+            }
+        }
+
+        // Runs with shift reported as released, so the mod only plays its sound. A drag calls this from the interface, and
+        // each order calls it as a command.
+        private static void PreHaulUrgentlySucceeded(out bool? __state)
+        {
+            __state = shiftHeldState;
+            if (!MP.IsInMultiplayer)
+            {
+                return;
+            }
+
+            if (MP.InInterface)
+            {
+                SendJobOverridesIfShiftHeld();
+            }
+
+            shiftHeldState = false;
+        }
+
+        private static void PostHaulUrgentlySucceeded(bool? __state)
+        {
+            shiftHeldState = __state;
+        }
+
+        private static void SendJobOverridesIfShiftHeld()
+        {
+            if (IsShiftHeld())
+            {
+                CheckForJobOverrides(Find.CurrentMap);
+            }
+        }
+
+        private static void CheckForJobOverrides(Map map)
+        {
+            // A copy, as looking for a job can refill the list.
+            foreach (var pawn in map.mapPawns.FreeColonistsSpawned.ToList())
+            {
+                pawn.jobs.CheckForJobOverride();
+            }
         }
 
         #endregion
@@ -263,6 +361,11 @@ namespace Multiplayer.Compat
         #region Temporary state overrides
 
         private static void ClearTemporaryState(object instance, object[] args)
+        {
+            ResetTemporaryState();
+        }
+
+        private static void ResetTemporaryState()
         {
             shiftHeldState = null;
             controlHeldState = null;
@@ -301,29 +404,58 @@ namespace Multiplayer.Compat
 
         #region Cache
 
-        private static bool DeterministicallyHandleReCaching(ref float currentTime)
+        private static void DeterministicallyHandleReCaching(object __instance, ref float currentTime)
         {
-            if (!MP.IsInMultiplayer)
-                return true;
-            // Can be called from MonoBehaviour.FixedUpdate and operates on a single map only, cancel in such cases
-            if (MP.InInterface)
-                return false;
-
-            currentTime = Find.TickManager.TicksGame;
-            return true;
+            // The interface's handler keeps the mod's own real time.
+            _urgentCacheUsesTicks = MP.IsInMultiplayer && (__instance != _interfaceUrgentCache);
+            if (_urgentCacheUsesTicks)
+            {
+                currentTime = Find.TickManager.TicksGame;
+            }
         }
 
+        // Nothing in the mod asks for this list from the interface, but another mod can.
+        private static bool UseInterfaceUrgentCache(object __instance, Map map, float currentTime, ref IReadOnlyList<Thing> __result)
+        {
+            if (!MP.IsInMultiplayer || !MP.InInterface || (__instance == _interfaceUrgentCache))
+            {
+                return true;
+            }
+
+            __result = (IReadOnlyList<Thing>)_urgentHaulablesGetter(_interfaceUrgentCache, map, currentTime);
+            return false;
+        }
+
+        private static void PostClearUrgentCacheForMap(object __instance, Map map)
+        {
+            if (__instance != _interfaceUrgentCache)
+            {
+                _clearUrgentCacheForMap(_interfaceUrgentCache, map);
+            }
+        }
+
+        private static void PostClearUrgentCacheForAllMaps(object __instance)
+        {
+            if (__instance != _interfaceUrgentCache)
+            {
+                _clearUrgentCacheForAllMaps(_interfaceUrgentCache);
+            }
+        }
+
+        // Called from RecacheIfNeeded only, after DeterministicallyHandleReCaching.
         private static bool ScaleReCachingTimerToTickSpeed(float currentTime, float ___createdTime, ref bool __result)
         {
-            if (!MP.IsInMultiplayer)
+            if (!_urgentCacheUsesTicks)
+            {
                 return true;
+            }
 
             var mult = Find.TickManager.TickRateMultiplier;
             if (mult <= 0.15f)
                 mult = 0.15f;
             // The original method re-caches once a second. We check every 60 ticks multiplied by tick rate multiplier, so it will end up roughly every second no matter the game speed.
             // Also handle the situation of the game being paused by assuming the multiplier is 0.15 (small value to potentially force re-cache)
-            __result = ___createdTime > 0 && ___createdTime < currentTime + (60 * mult);
+            __result = ___createdTime > 0 && currentTime < ___createdTime + (60 * mult);
             return false;
         }
 
@@ -350,7 +482,7 @@ namespace Multiplayer.Compat
         {
             if (sync.isWriting)
             {
-                sync.Write(Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
+                sync.Write(IsShiftHeld());
                 sync.Write(Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) || Input.GetKey(KeyCode.LeftCommand) || Input.GetKey(KeyCode.RightCommand));
             }
             else
@@ -358,6 +490,11 @@ namespace Multiplayer.Compat
                 shiftHeldState = sync.Read<bool>();
                 controlHeldState = sync.Read<bool>();
             }
+        }
+
+        private static bool IsShiftHeld()
+        {
+            return Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
         }
 
         private static void SyncCameraState(SyncWorker sync)
