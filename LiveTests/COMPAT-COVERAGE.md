@@ -1,8 +1,8 @@
 # Multiplayer Compatibility coverage
 
-Of the 60 most subscribed Workshop items on 2026-12-20, **25** have a dedicated suite.
-Nineteen exercise gameplay and six check loading only. The other 35 have suite tickets in the backlog.
-The 25 account for 60.0% of subscriptions within the top 60. A registered suite can still have failing or blocked cases.
+Of the 60 most subscribed Workshop items on 2026-12-20, **27** have a dedicated suite.
+Twenty-one exercise gameplay and six check loading only. The other 33 have suite tickets in the backlog.
+The 27 account for 63.3% of subscriptions within the top 60. A registered suite can still have failing or blocked cases.
 
 Use `multiplayer-compat-livetests --help` to list suites and `--suite <name>` to run one.
 See [Running it](README.md#running-it) for setup.
@@ -58,8 +58,8 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
 | 18 | [Hospitality](https://steamcommunity.com/sharedfiles/filedetails/?id=753498552) | 756,987 | no |  | [GitHub](https://github.com/OrionFive/Hospitality) | `Hospitality.cs` | — | Suite RIMW-155 |
 | 19 | [Vanilla Hair Expanded](https://steamcommunity.com/sharedfiles/filedetails/?id=1888705256) | 715,669 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaHairExpanded) | `VanillaHairExpanded.cs` | vanilla-hair-expanded | — |
 | 20 | [Dubs Bad Hygiene](https://steamcommunity.com/sharedfiles/filedetails/?id=836308268) | 670,428 | yes |  | [GitHub](https://github.com/Dubwise56/Dubs-Bad-Hygiene) | `BadHygiene.cs` | dubs-bad-hygiene | — |
-| 21 | [Vanilla Traits Expanded](https://steamcommunity.com/sharedfiles/filedetails/?id=2296404655) | 661,939 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaTraitsExpanded) | `VanillaTraitsExpanded.cs` | — | Suite RIMW-156 |
-| 22 | [Dubs Mint Minimap](https://steamcommunity.com/sharedfiles/filedetails/?id=1662119905) | 658,037 | yes |  | [GitHub](https://github.com/Dubwise56/Dubs-Mint-Minimap) | `DubsMintMinimap.cs` | — | Suite RIMW-157 |
+| 21 | [Vanilla Traits Expanded](https://steamcommunity.com/sharedfiles/filedetails/?id=2296404655) | 661,939 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaTraitsExpanded) | `VanillaTraitsExpanded.cs` | vanilla-traits-expanded, vanilla-traits-expanded-colonies | Suite RIMW-156 |
+| 22 | [Dubs Mint Minimap](https://steamcommunity.com/sharedfiles/filedetails/?id=1662119905) | 658,037 | yes |  | [GitHub](https://github.com/Dubwise56/Dubs-Mint-Minimap) | `DubsMintMinimap.cs` | dubs-mint-minimap | Suite RIMW-157 |
 | 23 | [Vanilla Vehicles Expanded](https://steamcommunity.com/sharedfiles/filedetails/?id=3014906877) | 627,541 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaVehiclesExpanded) | `VanillaVehiclesExpanded.cs` | — | Suite RIMW-158 |
 | 24 | [Vanilla Outposts Expanded](https://steamcommunity.com/sharedfiles/filedetails/?id=2688941031) | 611,696 | yes |  | [GitHub](https://github.com/Vanilla-Expanded/VanillaOutpostsExpanded) | `VanillaOutpostsExpanded.cs` | — | Suite RIMW-159 |
 | 25 | [Vanilla Ideology Expanded - Memes and Structures](https://steamcommunity.com/sharedfiles/filedetails/?id=2636329500) | 608,026 | yes | Ideology | [GitHub](https://github.com/Vanilla-Expanded/VanillaIdeologyExpanded-Memes) | `VanillaIdeologyMemes.cs` | — | Suite RIMW-160 |
@@ -116,7 +116,7 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
 - Medical Tab's patch also handles [Medical Tab - Continued](https://steamcommunity.com/sharedfiles/filedetails/?id=3658588582).
   [RunAndGun - Continued](https://steamcommunity.com/sharedfiles/filedetails/?id=3562365100) has its own patch,
   `RunandGunContinued.cs`. Both continuations have a 1.7 tag. Check the package ID before attributing results.
-- `default-mods` (RIMW-40) loads 62 Workshop mods, checks nine compat registrations and covers an hour of play,
+- `default-mods` (RIMW-40) loads 63 Workshop mods, checks nine compat registrations and covers an hour of play,
   a view switch, a rejoin and configuration sync. `warm-join` (RIMW-30) runs the same list for a day with three
   rejoins. Both include Pick Up And Haul. RIMW-39 plans a colony hauling check.
 - `pick-up-and-haul` (RIMW-150) targets the order of the map's list of things to haul, the unload order and the
@@ -140,6 +140,11 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
   different maps. The mod's release build has fishing switched off, so the fishing cases switch it on themselves.
   Garage doors are RIMW-158, the settings of single vehicles RIMW-253. Upgrades have no case, as no vehicle of either
   mod has any.
+- `vanilla-traits-expanded` (RIMW-156) covers the traits that react to orders, enemies and the colony's animals, and
+  unticking traits in the settings during a game. `vanilla-traits-expanded-colonies` has the cowards in a game with several
+  colonies. The traits that act by themselves, without a player's order, have no case.
+- `dubs-mint-minimap` (RIMW-157) covers the map ping, which is the only thing the mod shares, and that the window, the
+  settings and the attack alerts stay each player's own. The build tested has no synced settings.
 - `common-sense-rpg-inventory` tests the unload controls with both mods active. In `mod-settings` (RIMW-31),
   Common Sense's SET10a and SET10b are blocked because the test meals already stay apart in vanilla.
 - Both game windows must be visible for the GUI cases in `vanilla-furniture-expanded`, `vanilla-hair-expanded`,
