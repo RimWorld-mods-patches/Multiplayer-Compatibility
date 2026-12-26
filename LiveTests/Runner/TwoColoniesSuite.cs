@@ -83,17 +83,17 @@ internal sealed class TwoColoniesSuite : CompatSuite
                 FoundAsync),
             new("TC02", "Client turns on Destroy Item's instant destruction in the window; on both peers its colony has "
                 + "it and the host's does not",
-                ChangeAsync),
+                ChangeAsync) { NeedsWindow = true },
             new("TC03", "A pawn of each colony works on its own map at the same time: colony B's starting pawn destroys "
                 + "its item at once, colony A's does not",
-                OwnMapsAsync),
+                OwnMapsAsync) { NeedsWindow = true },
             new("TC04", "Colony B's pawn on colony A's map destroys the item at once",
-                () => OnOtherMapAsync("tc04", client, onB: false, instant: true)),
+                () => OnOtherMapAsync("tc04", client, onB: false, instant: true)) { NeedsWindow = true },
             new("TC05", "Colony A's pawn on colony B's map does not destroy the item at once",
-                () => OnOtherMapAsync("tc05", host, onB: true, instant: false)),
+                () => OnOtherMapAsync("tc05", host, onB: true, instant: false)) { NeedsWindow = true },
             new("TC06", "Client rejoins and takes its colony back; both colonies keep their settings, and colony B's "
                 + "starting pawn still destroys an item at once",
-                RejoinAsync),
+                RejoinAsync) { NeedsWindow = true },
         ];
     }
 

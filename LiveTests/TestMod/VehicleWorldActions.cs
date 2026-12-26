@@ -618,6 +618,7 @@ public static partial class Actions
             trades = TradeStates(),
             settlement_stock = SettlementStock(),
             settlement_tile = SettlementOfCase?.Tile.tileId,
+            site_tile = SiteOfCase?.Tile.tileId,
             goodwill = SettlementOfCase?.Faction.PlayerGoodwill,
             forming = session.Where(s => s.GetType().Name == "CaravanFormingSession").Select(s => new
             {

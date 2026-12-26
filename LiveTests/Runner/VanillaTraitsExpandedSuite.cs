@@ -59,7 +59,7 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
             new("VTE08", "Client drafts cowards beside an enemy; one flees, alike on both peers", CowardAsync),
             new("VTE09", "Client banishes an animal, before and after a rejoin; a menagerist's mood follows on both peers", AnimalsAsync),
             new("VTE10", "Client unticks traits in the mod's settings during the game; new colonists get the same traits on both peers",
-                SettingsAsync),
+                SettingsAsync) { NeedsWindow = true },
             new("VTE11", "Client rejoins while absent-minded colonists follow orders, and drafts them; both peers stay alike",
                 DraftAfterRejoinAsync),
             new("VTE12", "Client rejoins and orders absent-minded colonists to equip weapons at their feet, as with Royalty and Biotech; both peers stay alike",

@@ -58,11 +58,11 @@ internal sealed class NiceHealthTabSuite : CompatSuite
     {
         return
         [
-            new("NHT01", "Client toggles self-tend from the overview", SelfTendAsync),
-            new("NHT02", "Client sets medical care with the medicine row's setter", MedicineSetterAsync),
-            new("NHT03", "Client sets medical care with the medicine row's dropdown (control)", MedicineDropdownAsync),
-            new("NHT04", "Client sets the food policy (control)", FoodPolicyAsync),
-            new("NHT05", "Client adds two surgeries, suspends one, drags the second above the first and deletes one", SurgeriesAsync),
+            new("NHT01", "Client toggles self-tend from the overview", SelfTendAsync) { NeedsWindow = true },
+            new("NHT02", "Client sets medical care with the medicine row's setter", MedicineSetterAsync) { NeedsWindow = true },
+            new("NHT03", "Client sets medical care with the medicine row's dropdown (control)", MedicineDropdownAsync) { NeedsWindow = true },
+            new("NHT04", "Client sets the food policy (control)", FoodPolicyAsync) { NeedsWindow = true },
+            new("NHT05", "Client adds two surgeries, suspends one, drags the second above the first and deletes one", SurgeriesAsync) { NeedsWindow = true },
         ];
     }
 

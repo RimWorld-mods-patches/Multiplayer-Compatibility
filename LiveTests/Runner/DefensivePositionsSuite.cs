@@ -57,7 +57,7 @@ internal sealed class DefensivePositionsSuite : CompatSuite
             new("DP01", "Client saves a position for a drafted colonist", SavePositionAsync),
             new("DP02", "Host sends the colonist to the position the client saved", SendToSavedAsync),
             new("DP03", "Client switches to advanced mode and saves slot 3", AdvancedSlotAsync),
-            new("DP04", "Client assigns two colonists to squad 1; host selects squad 1", SquadAsync),
+            new("DP04", "Client assigns two colonists to squad 1; host selects squad 1", SquadAsync) { NeedsWindow = true },
         ];
     }
 
@@ -159,6 +159,12 @@ internal sealed class DefensivePositionsSuite : CompatSuite
         await DraftedColonistsAsync();
         await Select(client, Alice, Bob);
         await LandedAsync(() => client.RequestAsync("dp squad key", "dp_squad_key", new JsonObject { ["squad"] = 1, ["control"] = true }, ct));
+        // The host may have received the command without having run it yet. If the squad never comes, the case fails below.
+        for (var tries = 0; tries < 20 && (await DpStateAsync(host))["squads"]?["1"] == null; tries++)
+        {
+            await Task.Delay(250, ct);
+        }
+
         await Select(host);
         var pressed = await host.RequestAsync("dp squad key", "dp_squad_key", new JsonObject { ["squad"] = 1, ["control"] = false }, ct);
         var states = new[] { await DpStateAsync(host), await DpStateAsync(client) };

@@ -88,7 +88,7 @@ internal sealed class AllowToolSuite : CompatSuite
                 new JsonArray(await Name("hunter", "fighter"), await SpawnPawn("hare", "Hare", downed: true))),
             new("AT04", "Client orders the hare finished off from the right-click menu", FinishOffAsync),
             new("AT07", "Client uses the right-click menus to allow, forbid and urgently haul what it sees, select similar "
-                + "things and cancel all orders, while the host looks elsewhere", MenusAsync),
+                + "things and cancel all orders, while the host looks elsewhere", MenusAsync) { NeedsWindow = true },
             new("AT08", "Client marks three stacks for urgent hauling; the hauler does the same jobs in the same order on "
                 + "both peers for an hour", HaulUrgentlyAsync),
             new("AT09", "Client turns on drafted hunting and turns off finishing off downed animals; the colonist hunts alike "

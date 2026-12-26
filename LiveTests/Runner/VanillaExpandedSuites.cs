@@ -86,13 +86,13 @@ internal sealed class VanillaFurnitureExpandedSuite(Peer hostPeer, Peer clientPe
         {
             var set = await GuiGizmo(client, "bin", Slider, Comp, "cleanupTarget", 0.5f);
             return new JsonObject { ["set"] = set.DeepClone(), ["both"] = Arr(await WaitThings(t => Target(t["bin"]) == "0.5")) };
-        }),
+        }) { NeedsWindow = true },
         new("VFE03", "Host drags it to 25%", async () =>
         {
             await GuiGizmo(host, "bin", Slider, Comp, "cleanupTarget", 0.25f);
             return Arr(await WaitThings(t => Target(t["bin"]) == "0.25"));
-        }),
-        new("VFE04", "Save/reload keeps the threshold", () => SaveReloadKeeps(("bin", "cleanupTarget"))),
+        }) { NeedsWindow = true },
+        new("VFE04", "Save/reload keeps the threshold", () => SaveReloadKeeps(("bin", "cleanupTarget"))) { NeedsWindow = true },
     ];
 }
 
@@ -139,7 +139,7 @@ internal sealed class VanillaHairExpandedSuite(Peer hostPeer, Peer clientPeer, C
             newHair = current == "Scatman" ? "Revolt" : "Scatman";
             var set = await GuiWindow(client, Dialog, "newHairBeardCombo.hairDef", newHair);
             return new JsonObject { ["from"] = current, ["set"] = set.DeepClone() };
-        }),
+        }) { NeedsWindow = true },
         // Confirm sets the job's new hairstyle and closes the window; the colonist then restyles at the table.
         new("VHE04", "Client confirms; the colonist gets the new hair on both peers", async () =>
         {
@@ -147,7 +147,7 @@ internal sealed class VanillaHairExpandedSuite(Peer hostPeer, Peer clientPeer, C
             var running = await RunUntil(i => !Open(i) && Hair(i) == newHair, timeoutSeconds: 180);
             var paused = await WaitInspect(i => !Open(i) && Hair(i) == newHair);
             return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(paused) };
-        }),
+        }) { NeedsWindow = true },
     ];
 }
 
@@ -194,14 +194,14 @@ internal sealed class VfePiratesSuite(Peer hostPeer, Peer clientPeer, Cancellati
             return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(await WaitInspect(Open)) };
         }),
         new("VFEP03", "Client paints the helmet red while the window draws", async () =>
-            (JsonNode)(await GuiWindow(client, Dialog, "project.colorHelmet", new JsonArray(1f, 0f, 0f, 1f))).DeepClone()),
+            (JsonNode)(await GuiWindow(client, Dialog, "project.colorHelmet", new JsonArray(1f, 0f, 0f, 1f))).DeepClone()) { NeedsWindow = true },
         // Accept closes the window and hands the project to the foundry, which saves it.
         new("VFEP04", "Client accepts; both foundries keep the red helmet", async () =>
         {
             await Invoke(client, Dialog, "OnAcceptKeyPressed", on: "window");
             var both = await WaitInspect(i => !Open(i) && Helmet(i) == "RGBA(1.000, 0.000, 0.000, 1.000)");
             return Arr(both);
-        }),
+        }) { NeedsWindow = true },
     ];
 }
 
@@ -229,8 +229,8 @@ internal sealed class TheGeneratorSuite(Peer hostPeer, Peer clientPeer, Cancella
             await PressLabel(client, "genetron", "VQE_GenetronSteamTuning");
             var set = await GuiWindow(client, Tuning, "building.maintenanceMultiplier", 1.5f);
             return new JsonObject { ["set"] = set.DeepClone(), ["both"] = Arr(await WaitThings(t => Maintenance(t["genetron"]) == "1.5")) };
-        }),
-        new("VQEG03", "Save/reload keeps the setting", () => SaveReloadKeeps(("genetron", "maintenanceMultiplier"))),
+        }) { NeedsWindow = true },
+        new("VQEG03", "Save/reload keeps the setting", () => SaveReloadKeeps(("genetron", "maintenanceMultiplier"))) { NeedsWindow = true },
     ];
 }
 
@@ -288,7 +288,7 @@ internal sealed class VfeFactorySuite(Peer hostPeer, Peer clientPeer, Cancellati
             await PressLabel(client, "smelter", "VFEFactory_Overclock");
             var set = await GuiWindow(client, Overclock, "building.overclockMultiplier", 1.5f);
             return new JsonObject { ["set"] = set.DeepClone(), ["both"] = Arr(await WaitThings(t => Multiplier(t["smelter"]) == "1.5")) };
-        }),
-        new("VEFP03", "Save/reload keeps the overclock", () => SaveReloadKeeps(("smelter", "overclockMultiplier"))),
+        }) { NeedsWindow = true },
+        new("VEFP03", "Save/reload keeps the overclock", () => SaveReloadKeeps(("smelter", "overclockMultiplier"))) { NeedsWindow = true },
     ];
 }
