@@ -39,9 +39,11 @@ multiplayer-compat-livetests --suite hugslib --mod <HugsLib 1.7 port>
 ```
 
 Some cases change a field while its gizmo or window draws, where compat watches it, in a real OnGUI event. RimWorld
-1.7 draws nothing for a covered or minimized game window, so those cases need both windows visible; otherwise they
-are **BLOCKED**, the cases after them are not run, and the runner exits with 4. A case for a DLC-only feature is
-BLOCKED on a game without that DLC, and the run can still pass.
+1.7 draws nothing for a covered or minimized game window, or while the session is locked or the display is off. So
+those cases, and the ones that use a mod's settings window, need both windows visible, the session unlocked and the
+display on; otherwise they are **BLOCKED**, the cases after them are not run, and the runner exits with 4. The message
+names the game that drew nothing. A case for a DLC-only feature is BLOCKED on a game without that DLC, and the run can
+still pass.
 
 **Building it.** For a pull request, add the `live-tests` label: `pr-livetests.yml` attaches the downloads as
 workflow artifacts. Locally, build compat, then:

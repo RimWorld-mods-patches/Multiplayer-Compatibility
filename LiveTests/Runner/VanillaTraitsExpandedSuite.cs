@@ -374,7 +374,8 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
         string[] traits = ["VTE_Eccentric", "VTE_Clumsy", "VTE_Neat", "VTE_Coward"];
         await LayOutAsync([Colonist("rebel", "VTE_Rebel", 0)]);
         var before = await PeersAsync();
-        try
+        // Without the cleanup, the client's next start would leave the traits out.
+        return await WithCleanup(async () =>
         {
             await UseSettingsAsync(client, ModId, Ticks(traits, false));
             await host.RequestAsync("newcomers", "newcomers", new JsonObject { ["count"] = 12 }, ct);
@@ -382,12 +383,7 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
             var after = await PeersAsync();
             return Check((int)after["trait_defs"]! == (int)before["trait_defs"]! && after["pawns"]!.AsObject().Count == 13,
                 "The settings changed the traits of the running game", ("before", before), ("after", after));
-        }
-        finally
-        {
-            // The client's next start would leave the traits out.
-            await UseSettingsAsync(client, ModId, Ticks(traits, true));
-        }
+        }, () => UseSettingsAsync(client, ModId, Ticks(traits, true)));
     }
 
     private static (string, JsonNode)[] Ticks(string[] traits, bool on)
