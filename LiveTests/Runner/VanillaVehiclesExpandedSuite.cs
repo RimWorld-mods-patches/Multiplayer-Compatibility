@@ -60,7 +60,7 @@ internal sealed class VanillaVehiclesExpandedSuite : VehicleSuite
             new("VVE02", "Client opens and closes a powered garage door with its button; it moves at the same ticks on both peers", PoweredDoorAsync),
             new("VVE03", "Client cannot drive out of a closed garage, and can once the door is open; alike on both peers", DriveOutAsync),
             new("VVE04", "Client rejoins while one door opens and another is ordered open; both open on both peers", RejoinAsync),
-            new("VVE05", "Client switches the handbrake's damage off; both games have it off, also after the client joins again, and the vehicle stops alike",
+            new("VVE05", "A vehicle brakes without the handbrake's damage; client switches that off, and both games have it off, also after the client joins again",
                 HandbrakeAsync),
             new("VVE06", "Client unloads the flamethrower into the tank, loads it from the tank and fires; both peers have the same fuel and shells",
                 FlamethrowerAsync),
@@ -181,13 +181,12 @@ internal sealed class VanillaVehiclesExpandedSuite : VehicleSuite
     }
 
     // The setting belongs to the game. On 1.7 it does nothing: Vehicle Framework has its own acceleration and handbrake,
-    // and takes the mod's away from every vehicle (its RemoveVVEAcceleration.xml).
+    // and takes the mod's away from every vehicle (its RemoveVVEAcceleration.xml). The mod warns and does the damage only
+    // with the setting on, so the vehicle brakes before the client switches it off.
     private async Task<JsonNode> HandbrakeAsync()
     {
         await LayOutAsync(Crewed());
         await SettingAsync(true);
-        await UseSettingsAsync(client, ModId, [(HandbrakeCheckbox, false)]);
-        await SettingAsync(false);
         var start = await PeersAsync();
         await StartEngineAsync();
         await UseAsync("drive", new JsonObject { ["dx"] = 12 });
@@ -201,6 +200,8 @@ internal sealed class VanillaVehiclesExpandedSuite : VehicleSuite
             throw new CaseFailure("The mod's handbrake works again: check that both peers take the damage (RIMW-158)", Evidence(("driving", driving), ("stopped", stopped)));
         }
 
+        await UseSettingsAsync(client, ModId, [(HandbrakeCheckbox, false)]);
+        await SettingAsync(false);
         // See the vehicle-framework suite: a client that leaves with something selected still draws its buttons.
         await client.RequestAsync("select", "selected", new JsonObject { ["things"] = new JsonArray() }, ct);
         await client.EventAsync("disconnect", "disconnected", ct);

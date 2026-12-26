@@ -734,6 +734,7 @@ internal sealed class VehicleFrameworkSuite : VehicleSuite
     {
         await LayOutAsync(Flying(controlInFlight: true));
         await host.RequestAsync("place settlement", "settlement_placed", new JsonObject { ["steps"] = 3 }, ct);
+        await WorldAsync(w => w["settlement_tile"] is not null);
         await UseWorldAsync("launch", new JsonObject { ["to"] = "settlement", ["option"] = "VF_AttackAndTargetLanding" });
         await RunWorldAsync("waiting to land");
         var waiting = await WorldAsync();
@@ -770,6 +771,7 @@ internal sealed class VehicleFrameworkSuite : VehicleSuite
         layout["flyer_cargo"] = new JsonObject { [silver] = 500 };
         await LayOutAsync(layout);
         await host.RequestAsync("place settlement", "settlement_placed", new JsonObject { ["steps"] = 3, ["friendly"] = true }, ct);
+        await WorldAsync(w => w["settlement_tile"] is not null);
         await UseWorldAsync("launch", new JsonObject { ["to"] = "settlement", ["option"] = "TradeWith" });
         await RunWorldAsync("trade open");
         var trading = await WorldAsync(w => w["trades"]!.AsArray().Count == 1);
@@ -815,7 +817,7 @@ internal sealed class VehicleFrameworkSuite : VehicleSuite
     {
         await LayOutAsync(Flying());
         await host.RequestAsync("place site", "site_placed", new JsonObject { ["steps"] = 3 }, ct);
-        var before = await WorldAsync(w => (bool)w["flyer_on_map"]!);
+        var before = await WorldAsync(w => (bool)w["flyer_on_map"]! && w["site_tile"] is not null);
         await UseWorldAsync("launch", new JsonObject { ["to"] = "site", ["option"] = "VF_LandVehicleEdge" });
         await WorldAsync(w => !(bool)w["flyer_on_map"]!);
         await RunUntilStoppedAsync("new map", speed: "Superfast");
@@ -838,7 +840,7 @@ internal sealed class VehicleFrameworkSuite : VehicleSuite
         await host.RequestAsync("vehicle camp", "vehicle_camped", [], ct, 180);
         await host.RequestAsync("block camp edge", "camp_edge_blocked", [], ct, 60);
         await host.RequestAsync("place site", "site_placed", new JsonObject { ["steps"] = 3 }, ct);
-        var before = await WorldAsync(w => (bool)w["flyer_on_map"]!);
+        var before = await WorldAsync(w => (bool)w["flyer_on_map"]! && w["site_tile"] is not null);
         await UseWorldAsync("launch", new JsonObject { ["to"] = "site", ["option"] = "VF_LandVehicleEdge" });
         await WorldAsync(w => !(bool)w["flyer_on_map"]!);
         await client.RequestAsync("look at camp", "looking_at_camp", [], ct);
