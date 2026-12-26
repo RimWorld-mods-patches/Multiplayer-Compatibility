@@ -130,7 +130,7 @@ A suite ticket beside a dash means the suite is planned. Load-only suites check 
 - `vfe-farming` (RIMW-152) runs the sprinkler with the players on one map and on two, as only a player who views
   its map sees its water. The runner downloads Farming and the framework from the Workshop.
 - `vanilla-brewing-expanded` (RIMW-161) covers what cocktails, soda and ambrandy do to a colonist, and the stills and
-  casks, which are item processors of the framework: adding, copying, ordering, repeating and suspending processes, the
+  casks, which are item processors of the framework: adding, copying, ordering, repeating, suspending and cancelling processes, the
   quality to stop at, and taking ambrandy out early. The plants that harvest themselves have no case, as no 1.7 def uses them.
 - `vfe-power` (RIMW-153) covers the violence generator's button and two of the mod's settings, a corpse's fuel and the
   solar output. The nuclear plant, whose two settings sync the same way, has no case.
