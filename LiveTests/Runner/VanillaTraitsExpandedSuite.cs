@@ -167,6 +167,13 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
     {
         await OrderToMineAsync();
         await WarmJoinAsync();
+        var joined = await PeersAsync();
+        // One of them may have forgotten the order already.
+        if (!FourNames.Any(n => (bool)Pawn(joined, n)["remembers_order"]!))
+        {
+            throw new CaseFailure("setup: the mod remembers none of the orders", joined);
+        }
+
         foreach (var name in FourNames)
         {
             await DraftAsync(name);
@@ -220,7 +227,9 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
         }
     }
 
-    // The orders of the four end while the game is paused. Then it runs past the mod's next rolls, once a second.
+    // The orders of the four end while the game is paused. Then it runs past the mod's next rolls, once a second. The mod drops
+    // an ended order at such a roll, unless the colonist's job is the same object by then. So what it remembered while paused
+    // counts too, but after the run: a desync is the clearer failure.
     private async Task<JsonNode> OrdersEndAsync(Func<JsonNode, bool> ended)
     {
         // Each peer's own report: a difference between them shows why the game desyncs, but the desync is what counts.
@@ -239,7 +248,8 @@ internal class VanillaTraitsExpandedSuite : CompatSuite
         {
             await RunUntilStoppedAsync("ticks", new JsonObject { ["count"] = 180 }, timeoutSeconds: 60);
             var after = await PeersAsync();
-            return Check(FourNames.All(n => ended(Pawn(after, n)) && !(bool)Pawn(after, n)["remembers_order"]!),
+            return Check(FourNames.All(n => ended(Pawn(after, n)) && !(bool)Pawn(after, n)["remembers_order"]!
+                    && reports.All(r => !(bool)Pawn(r.Value!.AsObject(), n)["remembers_order"]!)),
                 "The mod still remembers an order that ended", ("ended", reports), ("after", after));
         }
         catch (CaseFailure e)

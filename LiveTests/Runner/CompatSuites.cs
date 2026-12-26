@@ -33,6 +33,7 @@ internal static partial class Suites
         VanillaVehiclesExpandedSuite.Definition,
         VanillaTraitsExpandedSuite.Definition,
         VanillaTraitsExpandedColoniesSuite.Definition,
+        DubsMintMinimapSuite.Definition,
         RpgStyleInventorySuite.Definition,
         CommonSenseRpgInventorySuite.Definition,
         QualityBuilderSuite.Definition,
@@ -52,6 +53,8 @@ internal static partial class Suites
         DefensivePositionsSuite.Definition,
         OneSpotPerMapSuite.Definition,
         FindLibRefreshSuite.Definition,
+        // No compat patch covers it yet (RIMW-261).
+        RoadsOfTheRimSuite.Definition,
         WarmJoinSuite.Definition,
         // Simulation settings, synced at the join and changed mid-game.
         ModSettingsSuite.Definition,
