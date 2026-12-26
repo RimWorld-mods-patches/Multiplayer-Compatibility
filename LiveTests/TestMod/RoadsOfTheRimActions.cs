@@ -42,6 +42,7 @@ public static partial class Actions
 
         Sync.RegisterSyncMethod(typeof(Actions), nameof(RoadLayout));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(RoadAlly));
+        Sync.RegisterSyncMethod(typeof(Actions), nameof(EndRoadCooldown));
         StateGroups["roads"] = _ => RoadsState();
         StateGroups["road_player"] = _ => RoadPlayerState();
         StopConditions["comms dialog"] = _ => () => Find.Maps.Any(m => m.MpComp().mapDialogs.Any());
@@ -59,7 +60,8 @@ public static partial class Actions
     /// <summary>
     /// Clears the caravans, construction sites and built roads of earlier cases, then forms "caravan" on every peer: one
     /// colonist with construction skill 10, food and "wood" logs. With "road", a RoadDef, a site named "site" stands on
-    /// the caravan's tile with a leg to the neighbouring tile, and with "work" the caravan works on it. For example
+    /// the caravan's tile with a leg to the neighbouring tile, and with "work" the caravan works on it. With "beside"
+    /// nothing is cleared, and the caravan stands on that neighbouring tile. For example
     /// {"caravan": "crew", "road": "DirtRoadBuilt", "wood": 60, "work": true}.
     /// </summary>
     [DebugAction(Category, "Live: road layout", allowedGameStates = AllowedGameStates.Playing)]
@@ -68,14 +70,18 @@ public static partial class Actions
         var request = Request();
         var road = Str(request, "road");
         Require((road == null) || (DefDatabase<RoadDef>.GetNamedSilentFail(road) != null), $"Unknown road {road}");
-        RoadLayout(Str(request, "caravan"), road, Int(request, "wood", 0), Flag(request, "work"));
+        RoadLayout(Str(request, "caravan"), road, Int(request, "wood", 0), Flag(request, "work"), Flag(request, "beside"));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void RoadLayout(string caravanName, string road, int wood, bool work)
+    public static void RoadLayout(string caravanName, string road, int wood, bool work, bool beside)
     {
         RequireSynchronized("Laying out a caravan and a site must be synchronized");
-        ClearRoads();
+        if (!beside)
+        {
+            ClearRoads();
+        }
+
         var builder = caravanName + " builder";
         MakeColonist(builder, null, false, ["Construction"], false, null, -1f, null);
         NamedPawn(builder).skills.GetSkill(SkillDefOf.Construction).Level = 10;
@@ -87,6 +93,11 @@ public static partial class Actions
 
         MakeCaravan(caravanName, [builder]);
         var caravan = (Caravan)NamedWorldObject(caravanName);
+        if (beside)
+        {
+            caravan.Tile = RoadNeighbour(caravan.Tile);
+        }
+
         if (road != null)
         {
             MakeRoadSite(caravan.Tile, DefDatabase<RoadDef>.GetNamed(road));
@@ -168,6 +179,15 @@ public static partial class Actions
         return found[0];
     }
 
+    // The tile the next click of a player who plans this site goes to: free, and next to the end of the road so far.
+    private static PlanetTile NextRoadTile(WorldObject site)
+    {
+        var end = ((WorldObject)ReadPath(site, "LastLeg")).Tile;
+        var found = NeighboursOf(end).Where(t => IsOpenTile(t) && !Find.WorldObjects.ObjectsAt(t).Any()).ToList();
+        Require(found.Count > 0, $"No road can go on from tile {end}");
+        return found[0];
+    }
+
     private static bool IsOpenTile(PlanetTile tile)
     {
         return !Find.World.Impassable(tile) && Find.WorldGrid[tile].PrimaryBiome.allowRoads
@@ -200,6 +220,29 @@ public static partial class Actions
         Emit("road_ally", new { faction = faction.GetUniqueLoadID(), tile = tile.tileId, goodwill = faction.PlayerGoodwill });
     }
 
+    /// <summary>Lets the player's ally help with a road again, on every peer, as the end of its cooldown does.</summary>
+    [DebugAction(Category, "Live: road cooldown over", allowedGameStates = AllowedGameStates.Playing)]
+    public static void EndRoadCooldownRequest()
+    {
+        EndRoadCooldown();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void EndRoadCooldown()
+    {
+        RequireSynchronized("The end of a cooldown must be synchronized");
+        var ally = AllyOfCase();
+        var again = (IDictionary)ReadPath(RoadHelp(), "canHelpAgainAtTick");
+        Require(again.Contains(ally), $"{ally.Name} has not helped yet");
+        again[ally] = Find.TickManager.TicksGame;
+        Emit("road_cooldown_over", new { faction = ally.GetUniqueLoadID() });
+    }
+
+    private static WorldComponent RoadHelp()
+    {
+        return Find.World.components.Single(c => c.GetType().FullName == RoadHelpComponent);
+    }
+
     private static Faction AllyOfCase()
     {
         var ally = Find.FactionManager.AllFactionsListForReading.LastOrDefault(f => !f.IsPlayer && f.PlayerRelationKind == FactionRelationKind.Ally);
@@ -226,7 +269,18 @@ public static partial class Actions
             built = RoadTiles().SelectMany(t => (RoadLinks(t) ?? []).Where(l => IsBuiltRoad(l.road))
                 .Select(l => $"{t.tileId} to {l.neighbor.tileId}: {l.road.defName}")).OrderBy(r => r).ToArray(),
             help = RoadHelpState(),
+            letters = Find.LetterStack.LettersListForReading
+                .Where(l => l.Label.ToString() == "RoadsOfTheRim_RoadBuilt".Translate().ToString()).Select(l => l.ID).ToArray(),
+            settings = RoadSettingNames.ToDictionary(n => n, n => ReadPath(RoadSettings(), n)),
         };
+    }
+
+    private static readonly string[] RoadSettingNames =
+        ["BaseEffort", "CostUpgradeRebate", "CostIncreaseElevationThreshold", "useISR2G", "OverrideCosts"];
+
+    private static object RoadSettings()
+    {
+        return AccessTools.Field("RoadsOfTheRim.RoadsOfTheRim:settings").GetValue(null);
     }
 
     private static int? WorldObjectIdAt(object owner, string path)
@@ -267,7 +321,7 @@ public static partial class Actions
     // By faction: whether it helps, when it can help again, and its goodwill.
     private static Dictionary<string, object> RoadHelpState()
     {
-        var component = Find.World.components.Single(c => c.GetType().FullName == RoadHelpComponent);
+        var component = RoadHelp();
         var helping = (IDictionary)ReadPath(component, "currentlyHelping");
         var again = (IDictionary)ReadPath(component, "canHelpAgainAtTick");
         return Find.FactionManager.AllFactionsListForReading.Where(f => helping.Contains(f) || again.Contains(f))
@@ -286,9 +340,49 @@ public static partial class Actions
         {
             menu = Find.WindowStack.Windows.Any(w => w.GetType().Name == "ConstructionMenu"),
             targeting = Find.WorldTargeter.IsTargeting,
+            planning = PlannedSite()?.ID,
+            // Whether the button that sends a caravan to work is there for its first caravan, and may be clicked.
+            can_work = Find.WorldObjects.Caravans.FirstOrDefault(c => c.IsPlayerControlled) is { } caravan
+                && !((Gizmo)AccessTools.Method("RoadsOfTheRim.RoadsOfTheRim:WorkOnSite").Invoke(null, [caravan])).Disabled,
+            inspected = Find.WorldObjects.AllWorldObjects.Where(o => o.def.defName == RoadSiteDef).Select(o => o.GetInspectString()).ToArray(),
             confirm = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().LastOrDefault()?.text.ToString(),
             comms = Find.WindowStack.WindowOfType<Dialog_Negotiation>() is { } dialog ? DialogOptions(dialog).Select(DialogText).ToArray() : null,
         };
+    }
+
+    private static WorldComponent RoadPlanning()
+    {
+        return Find.World.components.Single(c => c.GetType().Name == "WorldComponent_RoadBuildingState");
+    }
+
+    // The site this player plans.
+    private static WorldObject PlannedSite()
+    {
+        var planning = RoadPlanning();
+        return (WorldObject)AccessTools.Property(planning.GetType(), "CurrentlyTargeting").GetValue(planning);
+    }
+
+    /// <summary>
+    /// Does what the button of "road", a RoadDef, does in this peer's open construction menu, without a draw: a game
+    /// whose window is not shown draws no menu.
+    /// </summary>
+    [DebugAction(Category, "Live: start road plan", allowedGameStates = AllowedGameStates.Playing)]
+    public static void StartRoadPlan()
+    {
+        RequireInterface("Pick a road from the interface, like a player");
+        var road = DefDatabase<RoadDef>.GetNamedSilentFail(Str(Request(), "road") ?? "");
+        Require(road != null, "Unknown road");
+        var menu = WindowNamed("ConstructionMenu");
+        var fields = AccessTools.GetDeclaredFields(menu.GetType());
+        var site = (WorldObject)fields.Single(f => f.FieldType.Name == RoadSiteDef).GetValue(menu);
+        AccessTools.Field(site.GetType(), "roadDef").SetValue(site, road);
+        menu.Close();
+        var planning = RoadPlanning();
+        AccessTools.Property(planning.GetType(), "CurrentlyTargeting").SetValue(planning, site);
+        AccessTools.Property(planning.GetType(), "Caravan").SetValue(planning,
+            fields.Single(f => f.FieldType == typeof(Caravan)).GetValue(menu));
+        AccessTools.Method("RoadsOfTheRim.RoadConstructionLeg:Target").Invoke(null, [site]);
+        Emit("road_plan_started", new { site = site.ID, road = road.defName });
     }
 
     /// <summary>
@@ -330,24 +424,53 @@ public static partial class Actions
     }
 
     /// <summary>
-    /// While this peer plans a road, clicks the tile next to the colony that a road can lead to, or with "done" ends the
-    /// planning, as a right click does.
+    /// While this peer plans a road, clicks the tile that the road can go on to. With "end" it ends the planning
+    /// instead: "right click", "escape" or "site", a click on the site.
     /// </summary>
     [DebugAction(Category, "Live: plan road", allowedGameStates = AllowedGameStates.Playing)]
     public static void PlanRoad()
     {
         RequireInterface("Plan from the interface, like a player");
         var targeter = Find.WorldTargeter;
-        Require(targeter.IsTargeting, "This player does not plan a road");
-        var done = Flag(Request(), "done");
-        var tile = RoadNeighbour(Find.Maps.First().Tile);
-        // As the targeter does with a click: the action says whether it was the last one.
-        if (done || ((Func<GlobalTargetInfo, bool>)ReadPath(targeter, "action"))(new GlobalTargetInfo(tile)))
+        var site = PlannedSite();
+        Require(targeter.IsTargeting && (site != null), "This player does not plan a road");
+        var end = Str(Request(), "end");
+        var tile = end == null ? NextRoadTile(site) : site.Tile;
+        switch (end)
         {
-            targeter.StopTargeting();
+            case null or "site":
+                // As the targeter does with a click: the action says whether it was the last one.
+                if (((Func<GlobalTargetInfo, bool>)ReadPath(targeter, "action"))(new GlobalTargetInfo(tile)))
+                {
+                    targeter.StopTargeting();
+                }
+
+                break;
+            case "right click":
+                SendToTargeter(new Event { type = EventType.MouseDown, button = 1 });
+                break;
+            case "escape":
+                SendToTargeter(new Event { type = EventType.KeyDown, keyCode = KeyCode.Escape });
+                break;
+            default:
+                throw new InvalidOperationException($"Unknown end {end}");
         }
 
-        Emit("road_planned", new { done, tile = done ? -1 : tile.tileId });
+        Emit("road_planned", new { end, tile = tile.tileId, targeting = targeter.IsTargeting });
+    }
+
+    private static void SendToTargeter(Event input)
+    {
+        var current = Event.current;
+        Event.current = input;
+        try
+        {
+            Find.WorldTargeter.ProcessInputEvents();
+        }
+        finally
+        {
+            Event.current = current;
+        }
     }
 
     /// <summary>Clicks the first button of this peer's message box, such as "Confirm".</summary>
@@ -379,8 +502,8 @@ public static partial class Actions
     }
 
     /// <summary>
-    /// Clicks an option of this peer's comms dialog: the one with the translation of "option_key", or with "site" true the
-    /// laid out construction site.
+    /// Clicks an option of this peer's comms dialog: the one with the translation of "option_key", with "site" true the
+    /// laid out construction site, or with "last" true the last one, which ends the call.
     /// </summary>
     [DebugAction(Category, "Live: comms option", allowedGameStates = AllowedGameStates.Playing)]
     public static void CommsOption()
@@ -389,10 +512,10 @@ public static partial class Actions
         var request = Request();
         var dialog = Find.WindowStack.WindowOfType<Dialog_Negotiation>();
         Require(dialog != null, "No comms dialog is open");
-        var text = Flag(request, "site")
-            ? (string)Call(NamedWorldObject(RoadSiteName), "FullName")
-            : Str(request, "option_key").Translate().ToString();
         var options = DialogOptions(dialog);
+        var text = Flag(request, "last") ? DialogText(options.Last())
+            : Flag(request, "site") ? (string)Call(NamedWorldObject(RoadSiteName), "FullName")
+            : Str(request, "option_key").Translate().ToString();
         var option = options.FirstOrDefault(o => DialogText(o) == text);
         var others = string.Join("; ", options.Select(o => $"{DialogText(o)} {o.disabledReason}"));
         Require(option != null, $"The dialog has no option \"{text}\", only: {others}");

@@ -4,9 +4,9 @@ namespace LiveTests.Runner;
 
 /// <summary>
 /// Roads of the Rim: a caravan's construction site, the road picked in the construction menu, stopping and removing it,
-/// and an ally's help from the comms console. No compat patch covers the mod yet (RIMW-261), so what the client does in
-/// RR01 to RR03 changes its own game only. Each case lays out its own caravan, and RR03 and RR04 a site that both peers
-/// have, so a case fails for what it tests rather than for an earlier step.
+/// an ally's help from the comms console, two players who plan at once, and the mod's settings. Each case lays out its
+/// own caravan, and RR03 and RR04 a site that both peers have, so a case fails for what it tests rather than for an
+/// earlier step.
 /// </summary>
 internal sealed class RoadsOfTheRimSuite : CompatSuite
 {
@@ -47,8 +47,7 @@ internal sealed class RoadsOfTheRimSuite : CompatSuite
 
     protected override string Prefix => "RR";
 
-    // TODO RIMW-261: name the mod here once compat has a patch for it.
-    protected override string[] CompatFor => [];
+    protected override string[] CompatFor => [ModId];
 
     protected override bool ResyncAfterFailure => true;
 
@@ -57,9 +56,17 @@ internal sealed class RoadsOfTheRimSuite : CompatSuite
         return
         [
             new("RR01", "Client adds a construction site from a caravan; both peers have it with the same ID", AddSiteAsync),
-            new("RR02", "Client picks a dirt path to the next tile and starts work; progress is equal for a day", BuildPathAsync),
             new("RR03", "Client stops work on a site, then the host removes it", StopAndRemoveAsync),
             new("RR04", "Client asks an ally for help from the comms console; the help and its work are equal", AskForHelpAsync),
+            new("RR05", "Client plans a road of two tiles and ends with a right click; the caravan builds both", BuildTwoTilesAsync),
+            new("RR06", "Esc, and a click on the site, end the client's planning", EndPlanningAsync),
+            new("RR07", "Both players plan a road at once; the client's end leaves the host's plan open", PlanAtOnceAsync),
+            new("RR08", "Client changes the mod's settings; a road planned then costs the same for both", ChangeSettingsAsync),
+            new("RR09", "Host cannot work on a site that the client still plans, and can remove it", RemovePlannedAsync),
+            new("RR11", "Client's caravan works on a dirt road for a day; its progress and the wood it takes are equal", WorkADayAsync),
+            // The last two need the game windows visible. Without them they are BLOCKED, which ends the suite.
+            new("RR02", "Client picks a dirt path to the next tile and starts work; progress is equal for a day", BuildPathAsync),
+            new("RR10", "Client drags a slider in the mod's settings window; both get the value from one command", DragSliderAsync),
         ];
     }
 
@@ -85,10 +92,8 @@ internal sealed class RoadsOfTheRimSuite : CompatSuite
         await WaitPlayerAsync(client, "the construction menu", p => (bool)p["menu"]!);
         await DrawnAsync(client, "pick road", "road_picked", new JsonObject { ["road"] = DirtPath });
         await WaitPlayerAsync(client, "the choice of a tile", p => (bool)p["targeting"]!);
-        await client.RequestAsync("plan road", "road_planned", [], ct);
-        // Once the click has run, the player goes on choosing tiles from the new leg.
-        await WaitPlayerAsync(client, "the choice of a next tile", p => (bool)p["targeting"]!, p => Legs(p).Count == 1);
-        await client.RequestAsync("plan road", "road_planned", new JsonObject { ["done"] = true }, ct);
+        await ClickNextTileAsync(client, 1);
+        await EndPlanAsync(client, "right click");
         var evidence = new JsonObject
         {
             ["started"] = Arr(await WaitRoadsAsync(r => Sites(r).Count == 1 && Legs(r).Count == 1 && IsWorking(r))),
@@ -162,23 +167,239 @@ internal sealed class RoadsOfTheRimSuite : CompatSuite
         await SpawnPowered((CommsConsole, "CommsConsole"));
         // The console takes a moment to get its power.
         await RunTicksAsync(120);
-        await client.RequestAsync("call ally", "ally_called", new JsonObject { ["pawn"] = Negotiator, ["console"] = CommsConsole }, ct);
-        await RunUntilStoppedAsync("comms dialog");
-        await WaitPlayerAsync(client, "the comms dialog", p => p["comms"] is not null);
-        await client.RequestAsync("comms option", "comms_option", new JsonObject { ["option_key"] = "RoadsOfTheRim_commsAskHelp" }, ct);
-        await WaitPlayerAsync(client, "the list of sites", p => p["comms"] is JsonArray { Count: 2 });
-        await client.RequestAsync("comms option", "comms_option", new JsonObject { ["site"] = true }, ct);
-        var evidence = new JsonObject
-        {
-            ["asked"] = Arr(await WaitRoadsAsync(r => Sites(r).Any(s => s["help_from"] is not null) && IsHelping(r))),
-        };
+        await CallAllyAsync();
+        await AskForSiteAsync();
+        var asked = await WaitRoadsAsync(r => Sites(r).Any(s => s["help_from"] is not null) && IsHelping(r));
+        var lettersBefore = Letters(asked[0]);
+        var evidence = new JsonObject { ["asked"] = Arr(asked) };
 
         // No caravan works on the site, so what gets done is the ally's work.
         await RunUntilStoppedAsync("site progress", speed: "Superfast", timeoutSeconds: 900);
         evidence["helped"] = Arr(await WaitRoadsAsync(r => Sites(r).Any(s => Left(s, "Work") < Cost(s, "Work"))));
         await RunUntilStoppedAsync("site gone", speed: "Superfast", timeoutSeconds: 900);
-        evidence["built"] = Arr(await WaitRoadsAsync(r => Sites(r).Count == 0 && Built(r, DirtPath) && !IsHelping(r)));
+        var built = await WaitRoadsAsync(r => Sites(r).Count == 0 && Built(r, DirtPath) && !IsHelping(r)
+            && Letters(r) == lettersBefore + 1);
+        evidence["built"] = Arr(built);
+
+        // The ally needs a rest before it helps again.
+        await LayOutAsync("next builders", DirtPath);
+        await CallAllyAsync();
+        await WaitPlayerAsync(client, "a refusal for the cooldown", p => ((string)p["comms"]![0]!) == "Can't help build roads");
+        await client.RequestAsync("comms option", "comms_option", new JsonObject { ["last"] = true }, ct);
+        await WaitPlayerAsync(client, "the end of the call", p => p["comms"] is null);
+        await client.RequestAsync("road cooldown over", "road_cooldown_over", [], ct);
+        await CallAllyAsync();
+        await AskForSiteAsync();
+        evidence["asked again"] = Arr(await WaitRoadsAsync(r => Sites(r).Any(s => s["help_from"] is not null) && IsHelping(r)));
         return evidence;
+    }
+
+    private async Task CallAllyAsync()
+    {
+        await client.RequestAsync("call ally", "ally_called", new JsonObject { ["pawn"] = Negotiator, ["console"] = CommsConsole }, ct);
+        await RunUntilStoppedAsync("comms dialog");
+        await WaitPlayerAsync(client, "the comms dialog", p => p["comms"] is not null);
+    }
+
+    private async Task AskForSiteAsync()
+    {
+        await client.RequestAsync("comms option", "comms_option", new JsonObject { ["option_key"] = "RoadsOfTheRim_commsAskHelp" }, ct);
+        await WaitPlayerAsync(client, "the list of sites", p => p["comms"] is JsonArray { Count: 2 });
+        await client.RequestAsync("comms option", "comms_option", new JsonObject { ["site"] = true }, ct);
+    }
+
+    private async Task<JsonNode> BuildTwoTilesAsync()
+    {
+        const string caravan = "long road builders";
+        await LayOutAsync(caravan);
+        await StartPlanAsync(client, caravan, DirtPath);
+        await ClickNextTileAsync(client, 1);
+        await ClickNextTileAsync(client, 2);
+        await EndPlanAsync(client, "right click");
+        var evidence = new JsonObject
+        {
+            ["planned"] = Arr(await WaitRoadsAsync(r => Sites(r).Count == 1 && Legs(r).Count == 2 && IsWorking(r))),
+        };
+        await host.RequestAsync("name world object", "world_object_named",
+            new JsonObject { ["name"] = Site, ["def"] = "RoadConstructionSite" }, ct);
+        // The caravan moves on to the second leg by itself.
+        await RunUntilStoppedAsync("site gone", speed: "Superfast", timeoutSeconds: 900);
+        evidence["built"] = Arr(await WaitRoadsAsync(r => Sites(r).Count == 0 && Legs(r).Count == 0 && Built(r, DirtPath)));
+        return evidence;
+    }
+
+    private async Task<JsonNode> WorkADayAsync()
+    {
+        const string caravan = "day builders";
+        await LayOutAsync(caravan, wood: Wood);
+        await StartPlanAsync(client, caravan, DirtRoad);
+        await ClickNextTileAsync(client, 1);
+        await EndPlanAsync(client, "right click");
+        await WaitRoadsAsync(r => Sites(r).Count == 1 && Legs(r).Count == 1 && IsWorking(r) && WoodCarried(r) == Wood);
+        var evidence = new JsonObject();
+        for (var part = 1; part <= DayParts; part++)
+        {
+            await RunTicksAsync(DayTicks / DayParts);
+            evidence[$"after {part} of {DayParts} parts of a day"] = Arr(await WaitRoadsAsync(r => WoodCarried(r) < Wood));
+        }
+
+        return evidence;
+    }
+
+    private async Task<JsonNode> EndPlanningAsync()
+    {
+        var evidence = new JsonObject();
+        foreach (var end in new[] { "escape", "site" })
+        {
+            var caravan = $"{end} builders";
+            await LayOutAsync(caravan);
+            await StartPlanAsync(client, caravan, DirtPath);
+            await ClickNextTileAsync(client, 1);
+            await EndPlanAsync(client, end);
+            evidence[end] = Arr(await WaitRoadsAsync(r => Sites(r).Count == 1 && Legs(r).Count == 1 && IsWorking(r)));
+        }
+
+        // Without a tile there is no road, so the site goes.
+        const string idle = "idle builders";
+        await LayOutAsync(idle);
+        await StartPlanAsync(client, idle, DirtPath);
+        await EndPlanAsync(client, "right click");
+        evidence["no tile"] = Arr(await WaitRoadsAsync(r => Sites(r).Count == 0));
+        return evidence;
+    }
+
+    private async Task<JsonNode> PlanAtOnceAsync()
+    {
+        const string clients = "client's builders", hosts = "host's builders";
+        await LayOutAsync(clients);
+        await host.RequestAsync("road layout", "road_layout", new JsonObject { ["caravan"] = hosts, ["beside"] = true }, ct);
+        await WaitRoadsAsync(r => Roads(r)["caravans"]!.AsObject().Count == 2);
+        await StartPlanAsync(client, clients, DirtPath);
+        await StartPlanAsync(host, hosts, DirtPath);
+        await ClickNextTileAsync(client, 1);
+        await ClickNextTileAsync(host, 2);
+        await EndPlanAsync(client, "right click");
+        var evidence = new JsonObject
+        {
+            ["client ended"] = Arr(await WaitRoadsAsync(r => Sites(r).Count == 2 && Legs(r).Count == 2 && Workers(r) == 1
+                && Sites(r).Count(IsPlanned) == 1)),
+        };
+        var hostsPlan = await PlayerAsync(host);
+        if (!(bool)hostsPlan["targeting"]! || hostsPlan["planning"] is null)
+        {
+            throw new CaseFailure($"The client's end of planning ended the host's: {hostsPlan.ToJsonString()}", evidence);
+        }
+
+        await ClickNextTileAsync(host, 3);
+        await EndPlanAsync(host, "escape");
+        evidence["both ended"] = Arr(await WaitRoadsAsync(r => Sites(r).Count == 2 && Workers(r) == 2 && Sites(r).All(IsPlanned)));
+        await RunTicksAsync(HourTicks);
+        evidence["after an hour"] = Arr(await WaitRoadsAsync(r => Sites(r).All(s => Left(s, "Work") < Cost(s, "Work"))));
+        return evidence;
+    }
+
+    private async Task<JsonNode> ChangeSettingsAsync()
+    {
+        const string caravan = "thrifty builders";
+        await LayOutAsync("costly builders", DirtRoad);
+        var before = await WaitRoadsAsync(r => Sites(r).Count == 1);
+        await SetSettingsAsync(5, 50, 0, false);
+        await LayOutAsync(caravan);
+        await StartPlanAsync(client, caravan, DirtRoad);
+        await ClickNextTileAsync(client, 1);
+        await EndPlanAsync(client, "right click");
+        var after = await WaitRoadsAsync(r => Sites(r).Count == 1 && Sites(r).All(IsPlanned));
+        await SetSettingsAsync(10, 30, 1000, true);
+        var evidence = new JsonObject { ["before"] = Arr(before), ["after"] = Arr(after) };
+        return Cost(Sites(before[0])[0], "Work") > Cost(Sites(after[0])[0], "Work")
+            ? evidence
+            : throw new CaseFailure("The road costs as much work as before the change", evidence);
+    }
+
+    private async Task SetSettingsAsync(int effort, int rebate, int threshold, bool inSitu)
+    {
+        await client.RequestAsync("colony settings", "colony_settings", new JsonObject
+        {
+            ["mod"] = ModId,
+            ["values"] = new JsonObject
+            {
+                ["BaseEffort"] = $"{effort}",
+                ["CostUpgradeRebate"] = $"{rebate}",
+                ["CostIncreaseElevationThreshold"] = $"{threshold}",
+                ["useISR2G"] = $"{inSitu}",
+            },
+        }, ct);
+        await WaitRoadsAsync(r => (int)Setting(r, "BaseEffort") == effort && (int)Setting(r, "CostUpgradeRebate") == rebate
+            && (int)(float)Setting(r, "CostIncreaseElevationThreshold") == threshold && (bool)Setting(r, "useISR2G") == inSitu);
+    }
+
+    private async Task<JsonNode> RemovePlannedAsync()
+    {
+        const string caravan = "patient builders";
+        await LayOutAsync(caravan);
+        await StartPlanAsync(client, caravan, DirtPath);
+        await ClickNextTileAsync(client, 1);
+        await WaitRoadsAsync(r => Legs(r).Count == 1);
+        var hostSees = await PlayerAsync(host);
+        if ((bool)hostSees["can_work"]!)
+        {
+            throw new CaseFailure($"The host can work on a site that is not planned yet: {hostSees.ToJsonString()}");
+        }
+
+        await PressAsync(host, caravan, "RoadsOfTheRimRemoveConstructionSite");
+        var evidence = new JsonObject
+        {
+            ["host sees"] = hostSees,
+            ["removed"] = Arr(await WaitRoadsAsync(r => Sites(r).Count == 0 && Legs(r).Count == 0)),
+        };
+        await EndPlanAsync(client, "site");
+        await RunTicksAsync(HourTicks / 5);
+        evidence["ended"] = Arr(await WaitRoadsAsync(r => Sites(r).Count == 0 && Legs(r).Count == 0 && !IsWorking(r)));
+        return evidence;
+    }
+
+    private async Task<JsonNode> DragSliderAsync()
+    {
+        const int threshold = 2500;
+        var before = await SettingsCommandsAsync();
+        var used = await UseSettingsAsync(client, ModId, [("slider 1", 1500), ("slider 1", 2000), ("slider 1", threshold)], hold: true);
+        var evidence = new JsonObject
+        {
+            ["used"] = used,
+            ["changed"] = Arr(await WaitRoadsAsync(r => (int)(float)Setting(r, "CostIncreaseElevationThreshold") == threshold)),
+            ["commands"] = await SettingsCommandsAsync() - before,
+        };
+        return (int)evidence["commands"]! == 1 ? evidence : throw new CaseFailure("The drag was not one command", evidence);
+    }
+
+    private async Task<int> SettingsCommandsAsync()
+    {
+        return (int)(await host.EventAsync("settings commands", "settings_commands", ct))["count"]!;
+    }
+
+    // Adds a site from the caravan and picks its road. The menu's own button needs a draw, which RR02 tests.
+    private async Task StartPlanAsync(Peer peer, string caravan, string road)
+    {
+        await PressAsync(peer, caravan, "RoadsOfTheRimAddConstructionSite");
+        await WaitPlayerAsync(peer, "the construction menu", p => (bool)p["menu"]!);
+        await peer.RequestAsync("start road plan", "road_plan_started", new JsonObject { ["road"] = road }, ct);
+        await WaitPlayerAsync(peer, "the choice of a tile", p => (bool)p["targeting"]!);
+    }
+
+    // Once the click has run, the player goes on choosing tiles from the new leg, one of "legs" in the world.
+    private async Task ClickNextTileAsync(Peer peer, int legs)
+    {
+        await peer.RequestAsync("plan road", "road_planned", [], ct);
+        await WaitPlayerAsync(peer, "the choice of a next tile", p => (bool)p["targeting"]!, p => Legs(p).Count == legs);
+    }
+
+    private async Task EndPlanAsync(Peer peer, string end)
+    {
+        var planned = await peer.RequestAsync("plan road", "road_planned", new JsonObject { ["end"] = end }, ct);
+        if ((bool)planned["targeting"]!)
+        {
+            throw new CaseFailure($"The {peer.Role}'s planning did not end with: {end}");
+        }
     }
 
     private async Task LayOutAsync(string caravan, string? road = null, int wood = 0, bool work = false)
@@ -261,7 +482,29 @@ internal sealed class RoadsOfTheRimSuite : CompatSuite
 
     private static bool IsWorking(JsonObject state)
     {
-        return Roads(state)["caravans"]!.AsObject().Any(c => (bool)c.Value!["working"]!);
+        return Workers(state) > 0;
+    }
+
+    private static int Workers(JsonObject state)
+    {
+        return Roads(state)["caravans"]!.AsObject().Count(c => (bool)c.Value!["working"]!);
+    }
+
+    // The end of the planning sets a site's costs.
+    private static bool IsPlanned(JsonNode site)
+    {
+        return Cost(site, "Work") > 0;
+    }
+
+    // The mod's letters about a finished road.
+    private static int Letters(JsonObject state)
+    {
+        return Roads(state)["letters"]!.AsArray().Count;
+    }
+
+    private static JsonNode Setting(JsonObject state, string name)
+    {
+        return Roads(state)["settings"]![name]!;
     }
 
     private static int WoodCarried(JsonObject state)
