@@ -47,7 +47,6 @@ public static partial class Actions
 
         Sync.RegisterSyncMethod(typeof(Actions), nameof(BrewingLayout));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(CocktailSeries));
-        Sync.RegisterSyncMethod(typeof(Actions), nameof(FillProcessor));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(AgeProcess));
         Sync.RegisterSyncMethod(typeof(Actions), nameof(PlaceForBrewing));
         StateGroups["drinker"] = _ => DrinkerState();
@@ -67,13 +66,6 @@ public static partial class Actions
             var def = DefDatabase<ThingDef>.GetNamed(Str(request, "def"));
             var map = Find.Maps.First();
             return () => map.listerThings.ThingsOfDef(def).Count > 0;
-        };
-        StopConditions["after rare tick"] = request =>
-        {
-            // A building ticks rarely when the game's tick and its ID leave the same remainder.
-            var (id, offset) = (NamedThing(Str(request, "thing")).thingIDNumber, Int(request, "ticks", 0));
-            return () => GenMath.PositiveMod(Find.TickManager.TicksGame - id, GenTicks.TickRareInterval) is var since
-                && since >= offset && since < offset + 25;
         };
         GuiHarmony.Patch(AccessTools.Method(typeof(Widgets), nameof(Widgets.ButtonImage),
                 [typeof(Rect), typeof(Texture2D), typeof(Color), typeof(Color), typeof(bool), typeof(string)]),
