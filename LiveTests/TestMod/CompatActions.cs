@@ -33,6 +33,8 @@ public static partial class Actions
         RegisterAllowTool();
         RegisterFarming();
         RegisterPower();
+        RegisterTraits();
+        RegisterMinimap();
         RegisterVehicles();
         RegisterRoads();
         Sync.RegisterSyncMethod(typeof(Actions), nameof(MakeAllowedArea));
