@@ -1,5 +1,4 @@
-﻿using System.Reflection;
-using HarmonyLib;
+﻿using HarmonyLib;
 using Multiplayer.API;
 using Verse;
 
@@ -10,17 +9,11 @@ namespace Multiplayer.Compat
     [MpCompatFor("OskarPotocki.VanillaVehiclesExpanded")]
     public class VanillaVehiclesExpanded
     {
-        // handbrakeDealsDamage is a per-player mod setting that causes desync
-        // when it differs between host and client (Messages.Message consumes unique ID)
-        private static FieldInfo handbrakeDealsDamageField;
-        private static bool savedHandbrakeValue;
-
         public VanillaVehiclesExpanded(ModContentPack mod)
         {
             var type = AccessTools.TypeByName("VanillaVehiclesExpanded.GarageDoor");
 
-            // Open (0), close (2), and cancel (1, 3)
-            MpCompat.RegisterLambdaDelegate(type, "GetDoorGizmos", 0, 1, 2, 3);
+            // The manual door and the wrecks give designations, which Multiplayer syncs itself.
 
             // Open/close gizmo from GarageAutoDoor
             MP.RegisterSyncMethod(type, "StartOpening");
@@ -36,42 +29,26 @@ namespace Multiplayer.Compat
             // (Dev) reload to full
             MpCompat.RegisterLambdaMethod(type, nameof(ThingComp.CompGetGizmosExtra), 0).SetDebugOnly();
 
-            // Restore wreck
-            type = AccessTools.TypeByName("VanillaVehiclesExpanded.CompVehicleWreck");
-            // Restore (0)/cancel (1)
-            MpCompat.RegisterLambdaDelegate(type, nameof(ThingComp.CompGetGizmosExtra), 0, 1);
+            // Last, and without an exception when it is gone, so that the patches above are applied anyway.
+            ShareHandbrakeSetting(mod);
+        }
 
-            // Force handbrakeDealsDamage to consistent value in MP.
-            // This per-player setting controls whether Messages.Message is called
-            // during vehicle slowdown, which consumes a unique ID and causes desync.
-            var settingsType = AccessTools.TypeByName("VanillaVehiclesExpanded.VanillaVehiclesExpandedSettings");
-            handbrakeDealsDamageField = AccessTools.Field(settingsType, "handbrakeDealsDamage");
-
-            var slowdownMethod = AccessTools.DeclaredMethod(
-                AccessTools.TypeByName("VanillaVehiclesExpanded.CompVehicleMovementController"), "Slowdown");
-            if (slowdownMethod != null && handbrakeDealsDamageField != null)
+        // Whether a hard brake damages the vehicle. On 1.7 Vehicle Framework takes the mod's handbrake away from every
+        // vehicle, so nothing reads this for now.
+        private static void ShareHandbrakeSetting(ModContentPack mod)
+        {
+            const string name = "handbrakeDealsDamage";
+            var modType = AccessTools.TypeByName("VanillaVehiclesExpanded.VanillaVehiclesExpandedMod");
+            var settings = AccessTools.TypeByName("VanillaVehiclesExpanded.VanillaVehiclesExpandedSettings");
+            var field = settings == null ? null : AccessTools.DeclaredField(settings, name);
+            if (modType == null || field is not { IsStatic: true } || field.FieldType != typeof(bool))
             {
-                MpCompat.harmony.Patch(slowdownMethod,
-                    prefix: new HarmonyMethod(typeof(VanillaVehiclesExpanded), nameof(PreSlowdown)),
-                    postfix: new HarmonyMethod(typeof(VanillaVehiclesExpanded), nameof(PostSlowdown)));
+                Log.Error($"MPCompat :: Vanilla Vehicles Expanded has no setting {name} any more, so it is not shared in multiplayer");
+                return;
             }
-        }
 
-        private static void PreSlowdown()
-        {
-            if (!MP.IsInMultiplayer)
-                return;
-
-            savedHandbrakeValue = (bool)handbrakeDealsDamageField.GetValue(null);
-            handbrakeDealsDamageField.SetValue(null, true); // Force default (true) for consistency
-        }
-
-        private static void PostSlowdown()
-        {
-            if (!MP.IsInMultiplayer)
-                return;
-
-            handbrakeDealsDamageField.SetValue(null, savedHandbrakeValue);
+            SyncedModSettings.Register(mod, modType,
+                [new SyncedModSettings.Setting<bool>(name, AccessTools.StaticFieldRefAccess<bool>(field))]);
         }
     }
 }

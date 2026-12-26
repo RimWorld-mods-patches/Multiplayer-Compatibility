@@ -442,7 +442,8 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     /// <summary>
     /// Runs the game until it pauses itself, as soon as a condition of the test mod's run until action holds on the host. For
     /// a case that acts on something while it still goes on: the pause of <see cref="RunUntilStateAsync"/> is a request after
-    /// the one that saw the condition, and by then a drive or a flight can be over.
+    /// the one that saw the condition, and by then a drive or a flight can be over. With "within" the wait also fails after
+    /// that many ticks.
     /// </summary>
     protected async Task RunUntilStoppedAsync(string until, JsonObject? with = null, string speed = "Normal", int timeoutSeconds = 180)
     {
@@ -451,7 +452,12 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         request["speed"] = speed;
         try
         {
-            await host.RequestAsync("run until", "run_stopped", request, ct, timeoutSeconds);
+            var stopped = await host.RequestAsync("run until", "run_stopped", request, ct, timeoutSeconds);
+            if ((bool?)stopped["late"] == true)
+            {
+                await WaitPair(p => p.All(MultiplayerAcceptance.Paused));
+                throw new CaseFailure($"The game did not reach this in {request["within"]} ticks: {request.ToJsonString()}");
+            }
         }
         catch (TimeoutException)
         {

@@ -30,6 +30,7 @@ internal static partial class Suites
         VehicleFrameworkSuite.Definition,
         VanillaHairExpandedSuite.Definition,
         DubsBadHygieneSuite.Definition,
+        VanillaVehiclesExpandedSuite.Definition,
         VanillaTraitsExpandedSuite.Definition,
         VanillaTraitsExpandedColoniesSuite.Definition,
         DubsMintMinimapSuite.Definition,
