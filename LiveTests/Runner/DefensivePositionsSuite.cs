@@ -159,6 +159,12 @@ internal sealed class DefensivePositionsSuite : CompatSuite
         await DraftedColonistsAsync();
         await Select(client, Alice, Bob);
         await LandedAsync(() => client.RequestAsync("dp squad key", "dp_squad_key", new JsonObject { ["squad"] = 1, ["control"] = true }, ct));
+        // The host may have received the command without having run it yet. If the squad never comes, the case fails below.
+        for (var tries = 0; tries < 20 && (await DpStateAsync(host))["squads"]?["1"] == null; tries++)
+        {
+            await Task.Delay(250, ct);
+        }
+
         await Select(host);
         var pressed = await host.RequestAsync("dp squad key", "dp_squad_key", new JsonObject { ["squad"] = 1, ["control"] = false }, ct);
         var states = new[] { await DpStateAsync(host), await DpStateAsync(client) };
