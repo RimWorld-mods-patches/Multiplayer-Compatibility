@@ -32,6 +32,8 @@ public static partial class Actions
         RegisterAllowTool();
         RegisterFarming();
         RegisterPower();
+        RegisterTraits();
+        RegisterMinimap();
         RegisterVehicles();
         RegisterRoads();
         RegisterProcessors();

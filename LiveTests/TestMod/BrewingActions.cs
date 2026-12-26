@@ -29,8 +29,11 @@ public static partial class Actions
     // For each series on this peer, the seeds whose cocktail inspired, with the inspiration.
     private static readonly List<string[]> CocktailLog = [];
 
-    // The small button this peer presses the next time the processor's tab draws it, and what the tab did so far.
+    // The small button this peer presses the next time the processor's tab draws it, how many with the same picture come
+    // before it, how many of those this drawing still has to skip, and what the tab did so far.
     private static Texture2D iconToPress;
+    private static int iconIndex;
+    private static int iconsBefore;
     private static bool drawingProcessorTab;
     private static bool iconPressed;
 
@@ -124,6 +127,8 @@ public static partial class Actions
         }
 
         CocktailLog.Clear();
+        // A tab that was not drawn in an earlier case must not press its button in this one.
+        iconToPress = null;
         Emit("brewing_layout", new { center = center.ToString(), drinker = drinker.thingIDNumber });
     }
 
@@ -309,7 +314,8 @@ public static partial class Actions
 
     /// <summary>
     /// Opens the tab of the named processor "thing" on this peer and presses the small button with the picture "icon" (a
-    /// field of TexButton, such as Copy, Paste, Plus or Minus) while the tab draws; the first process has the first Plus.
+    /// field of TexButton, such as Copy, Paste, Plus or Minus) while the tab draws. "nth", from 0, tells apart buttons with
+    /// the same picture: the first process has the first Plus, and the progress bar above the list has the first Delete.
     /// </summary>
     [DebugAction(Category, "Live: processor icon", allowedGameStates = AllowedGameStates.PlayingOnMap)]
     public static void ProcessorIcon()
@@ -320,15 +326,22 @@ public static partial class Actions
         Require(icon != null, $"No picture {Str(request, "icon")}");
         SelectOnly(NamedThing(Str(request, "thing")));
         Require(InspectPaneUtility.OpenTab(AccessTools.TypeByName(ProcessorTab)) != null, "The thing has no processor tab");
+        HookGui();
+        guiEvents = 0;
         iconPressed = false;
         iconToPress = icon;
+        iconIndex = Int(request, "nth", 0);
     }
 
-    private static void ProcessorTabStarts() => drawingProcessorTab = true;
+    private static void ProcessorTabStarts()
+    {
+        drawingProcessorTab = true;
+        iconsBefore = iconIndex;
+    }
 
     private static void PressArmedIcon(Texture2D tex, ref bool __result)
     {
-        if (drawingProcessorTab && iconToPress != null && tex == iconToPress)
+        if (drawingProcessorTab && iconToPress != null && tex == iconToPress && iconsBefore-- == 0)
         {
             iconToPress = null;
             iconPressed = true;
@@ -436,6 +449,7 @@ public static partial class Actions
             .Where(p => IsProcessor(p.Thing))
             .ToDictionary(p => p.Name, p => new
             {
+                current = RunningProcess(p.Thing),
                 processes = ProcessesOf(p.Thing).Cast<object>().Select(process => new
                 {
                     id = (string)ReadPath(process, "id"),
@@ -452,6 +466,14 @@ public static partial class Actions
                     filled = ((IEnumerable)ReadPath(process, "ingredientsOwners")).Cast<object>().Select(o => (int)ReadPath(o, "count")).ToArray(),
                 }).ToArray(),
             });
+    }
+
+    // The process a processor works on, or would. After a paste it need not be one of its list.
+    private static object RunningProcess(Thing thing)
+    {
+        return ReadPath(ProcessorOf(thing), "processStack.currentProcess") is { } process
+            ? new { id = (string)ReadPath(process, "id"), ticks_left = (int)ReadPath(process, "tickLeft") }
+            : null;
     }
 
     // Which process each processor works on, or would.

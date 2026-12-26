@@ -66,7 +66,9 @@ internal sealed class VanillaBrewingExpandedSuite : CompatSuite
             new("VBE09", "Client rejoins while ambrandy ferments and a colonist has had a cocktail; both go on alike", RejoinAsync),
             new("VBE10", "Only the client looks at a cask with two processes; it changes to the one with ingredients at the same time on both peers",
                 WatchedCaskAsync),
-            new("VBE11", "Client moves a cask's process down, suspends and resumes one, and deletes it; alike on both peers", ButtonsAsync),
+            new("VBE11", "Client moves a cask's process down, suspends and resumes one, and deletes both; alike on both peers", ButtonsAsync),
+            new("VBE12", "Client pastes over a still at work and then cancels the old process; its ingredients come back on both peers",
+                CancelAfterPasteAsync),
         ];
     }
 
@@ -280,16 +282,53 @@ internal sealed class VanillaBrewingExpandedSuite : CompatSuite
         var suspended = await StateAsync("processors", s => Suspended(s) is [true, false]);
         await IconAsync(Cask, "Suspend");
         var resumed = await StateAsync("processors", s => Suspended(s) is [false, false]);
-        await IconAsync(Cask, "Delete");
-        var deleted = await CaskAsync(first);
+        // The progress bar has the first of these buttons, then each process in the list has one.
+        await IconAsync(Cask, "Delete", 2);
+        var deleted = await CaskAsync(second);
         await RunAsync(2 * RareTick);
-        var after = await CaskAsync(first);
-        return Evidence(("added", added), ("reordered", reordered), ("suspended", suspended), ("resumed", resumed), ("deleted", deleted), ("after", after));
+        var after = await CaskAsync(second);
+        await IconAsync(Cask, "Delete");
+        var cancelled = await CaskAsync();
+        return Evidence(("added", added), ("reordered", reordered), ("suspended", suspended), ("resumed", resumed), ("deleted", deleted),
+            ("after", after), ("cancelled", cancelled));
 
         Task<JsonNode> CaskAsync(params string[] defs) =>
             StateAsync("processors", s => Processes(s, Cask).Select(p => (string?)p!["def"]).SequenceEqual(defs));
 
         static bool[] Suspended(JsonNode s) => Processes(s, Cask).Select(p => (bool)p!["suspended"]!).ToArray();
+    }
+
+    // A paste replaces the list, but the ambrandy that already ferments goes on outside of it. Only the progress bar's
+    // button can still stop it.
+    private async Task<JsonNode> CancelAfterPasteAsync()
+    {
+        const string must = "VBE_AmbrandyMust";
+        await LayOutAsync((Still, Distillery, 4, null), (OtherStill, Distillery, 8, null));
+        await MenuAsync(Still, "add");
+        await StillAsync();
+        await MenuAsync(OtherStill, "add");
+        await StillAsync(still: OtherStill);
+        await MenuAsync(OtherStill, "quality", "Good");
+        await StillAsync(p => (string?)p["quality"] == "Good", OtherStill);
+        await FillAsync(Still);
+        await RunAsync(2 * RareTick);
+        var old = await StillAsync(p => Left(p) < Normal);
+        await IconAsync(OtherStill, "Copy");
+        await IconAsync(Still, "Paste");
+        var pasted = await StateAsync("processors", s => Processes(s, Still) is { Count: 1 } p && (string?)p[0]!["quality"] == "Good"
+            && RunningId(s) == (string?)old["id"] && Left(s[Still]!["current"]!) == Left(old));
+        await IconAsync(Still, "Delete");
+        var cancelled = await StateAsync("processors", s => RunningId(s) != (string?)old["id"]);
+        var returned = await StateAsync("bottles");
+        await RunAsync(2 * RareTick);
+        var after = await StateAsync("processors");
+        var process = Processes(after, Still)[0]!;
+        return Check(returned.AsArray() is { Count: 1 } things && (string?)things[0]!["def"] == must && (int)things[0]!["count"]! == (int)old["filled"]![0]!
+                && RunningId(after) == (string?)process["id"] && Left(process) == Good,
+            "The must did not come back, or the still did not turn to the pasted process",
+            ("old", old), ("pasted", pasted), ("cancelled", cancelled), ("returned", returned), ("after", after));
+
+        static string? RunningId(JsonNode s) => (string?)s[Still]!["current"]?["id"];
     }
 
     private async Task LayOutAsync(params (string Name, string Def, int Dx, string? Quality)[] things)
@@ -320,9 +359,9 @@ internal sealed class VanillaBrewingExpandedSuite : CompatSuite
             new JsonObject { ["thing"] = thing, ["menu"] = menu, ["option"] = option, ["index"] = index }, ct);
     }
 
-    private async Task IconAsync(string thing, string icon)
+    private async Task IconAsync(string thing, string icon, int nth = 0)
     {
-        var report = await client.RequestAsync("processor icon", "processor_icon", new JsonObject { ["thing"] = thing, ["icon"] = icon }, ct);
+        var report = await DrawnAsync(client, "processor icon", "processor_icon", new JsonObject { ["thing"] = thing, ["icon"] = icon, ["nth"] = nth });
         if (!(bool)report["pressed"]!)
         {
             throw new CaseFailure($"The tab of the {thing} drew no {icon} button");

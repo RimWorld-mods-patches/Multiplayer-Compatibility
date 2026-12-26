@@ -390,7 +390,9 @@ namespace Multiplayer.Compat
         private static bool PreFirstCanDo(object ___currentProcess, ref object __result)
         {
             if (!MP.InInterface || ___currentProcess == null)
+            {
                 return true;
+            }
 
             __result = ___currentProcess;
             return false;
@@ -399,7 +401,9 @@ namespace Multiplayer.Compat
         private static void PostFirstCanDo(object __instance, bool __runOriginal)
         {
             if (__runOriginal && MP.InInterface)
+            {
                 processStackCurrentProcessField(__instance) = null;
+            }
         }
 
         private static bool PrePasteProcessesGizmo(object __instance)
@@ -672,8 +676,18 @@ namespace Multiplayer.Compat
 
                 var id = sync.Read<string>();
                 process = GetProcessById(list, id);
+                // A paste replaces the list, but a process that has started goes on without being in it.
+                if (process == null && processStackCurrentProcessField(stack) is { } current && processIdField(current) == id)
+                {
+                    process = current;
+                }
+
+                // Not an error: the button that cancels a process resets it and then deletes it, and after the first
+                // command such a process is gone. Another player can also have deleted it just before.
                 if (process == null)
-                    Log.Error($"MPCompat :: Could not find the correct process. Comp={comp}, id={id}");
+                {
+                    Log.Warning($"MPCompat :: Could not find the correct process. Comp={comp}, id={id}");
+                }
             }
         }
 
