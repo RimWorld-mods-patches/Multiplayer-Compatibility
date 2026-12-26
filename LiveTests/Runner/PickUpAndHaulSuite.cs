@@ -73,7 +73,7 @@ internal sealed class PickUpAndHaulSuite : CompatSuite
                 + "them alike", RejoinAsync),
             // Last: without synced settings the peers part here.
             new("PUAH08", "Client changes the free space a colonist needs and allows corpses; both peers haul by the new "
-                + "settings", SettingsAsync),
+                + "settings", SettingsAsync) { NeedsWindow = true },
         ];
     }
 

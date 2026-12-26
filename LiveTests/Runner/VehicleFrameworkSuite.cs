@@ -62,11 +62,19 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
 
     protected override bool ResyncAfterFailure => true;
 
+    // The mod works out the world's costs in the background, and logs errors when its game is replaced meanwhile.
+    protected override Task BeforeHostingAsync()
+    {
+        var request = new JsonObject { ["vehicle_world_ready"] = true };
+        return Until(async () => (bool)(await host.RequestAsync("state", "state", request.DeepClone().AsObject(), ct))["vehicle_world_ready"]!,
+            60, "Vehicle Framework did not finish the world's costs for vehicles");
+    }
+
     protected override IEnumerable<ModCase> ModCases()
     {
         return
         [
-            new("VF01", "Client sets the fuel target to half; a colonist fills the tank to just that on both peers", FuelTargetAsync),
+            new("VF01", "Client sets the fuel target to half; a colonist fills the tank to just that on both peers", FuelTargetAsync) { NeedsWindow = true },
             new("VF02", "Client turns auto-refuel off and on; the colonist refuels only while it is on, alike on both peers", AutoRefuelAsync),
             new("VF03", "Client refuels from the cargo; fuel and cargo change alike on both peers", RefuelFromCargoAsync),
             new("VF04", "Client has a colonist board as driver, starts the engine and drives; the vehicle arrives alike on both peers",
@@ -77,13 +85,13 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
             new("VF07", "Client stops the vehicle on its way; it stops short at the same cell on both peers", StopAsync),
             new("VF08", "Client has two colonists board together; both take the same seats on both peers", BoardTogetherAsync),
             new("VF09", "Client has one get out, then everyone; both peers have them out", DisembarkAsync),
-            new("VF10", "Client loads cargo through the window, after cancelling once, then drops it in the Cargo tab; alike on both peers", LoadCargoAsync),
+            new("VF10", "Client loads cargo through the window, after cancelling once, then drops it in the Cargo tab; alike on both peers", LoadCargoAsync) { NeedsWindow = true },
             new("VF11", "Client orders a stack loaded with the stack's own button, cancels, and orders it again; alike on both peers",
                 LoadOrderAsync),
             new("VF12", "Client drags a passenger to the driver's seat; both peers have them there, and the vehicle drives", MoveSeatAsync),
             new("VF13", "Client can use the turret only with a gunner; a burst does the same damage on both peers, and one stopped in time none",
-                TurretAsync),
-            new("VF14", "Client rejoins with a crewed, part-fuelled, loaded vehicle; it is unchanged, and the client can drive it", RejoinAsync),
+                TurretAsync) { NeedsWindow = true },
+            new("VF14", "Client rejoins with a crewed, part-fuelled, loaded vehicle; it is unchanged, and the client can drive it", RejoinAsync) { NeedsWindow = true },
             new("VF15", "Client has a colonist under anesthetic carried into the vehicle; both peers have them in a seat", HaulAsync),
             new("VF16", "Client picks a new colour; a colonist paints the vehicle in it on both peers", PaintAsync),
             new("VF17", "Client marks cells for vehicles to avoid, then to prefer, then clears them; both peers have the same",
@@ -96,11 +104,11 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
                 LeaveVehicleAsync),
             new("VF22", "Client forms a vehicle caravan in the window, with seats and a route; it leaves the map on the same tick on both peers",
                 FormVehicleCaravanAsync),
-            new("VF23", "Client forms a caravan without a vehicle; it leaves the map on the same tick on both peers", FormCaravanAsync),
+            new("VF23", "Client forms a caravan without a vehicle; it leaves the map on the same tick on both peers", FormCaravanAsync) { NeedsWindow = true },
             new("VF24", "Client launches a flying vehicle while the host has its load window open; it flies on both peers, and the client can load another",
-                LaunchWhileLoadingAsync),
+                LaunchWhileLoadingAsync) { NeedsWindow = true },
             new("VF25", "Client reforms the caravan of a vehicle and its crew at a camp; both peers have it back on the world map", ReformAsync),
-            new("VF26", "Client reforms with one of two vehicles; the other stays behind on both peers", ReformLeavingAsync),
+            new("VF26", "Client reforms with one of two vehicles; the other stays behind on both peers", ReformLeavingAsync) { NeedsWindow = true },
             new("VF27", "Client picks seats while the host has the same window open, rejoins and sends; both see the seats, and the crew leaves aboard",
                 SharedFormWindowAsync),
             new("VF28", "Client cancels a vehicle caravan that gathers, then has one leave at once; both peers follow", GatheringAsync),
@@ -110,9 +118,9 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
                 AttackAsync),
             new("VF32", "Client switches the turret to bursts; the next order fires a burst on both peers", FireModeAsync),
             new("VF33", "Client changes what roads save in the mod's settings; vehicles need the new time on both peers, also after a rejoin",
-                RoadSettingAsync),
+                RoadSettingAsync) { NeedsWindow = true },
             new("VF39", "Client uses the mod's settings window, leaves and joins again; their settings file still matches the host's",
-                SettingsFileAsync),
+                SettingsFileAsync) { NeedsWindow = true },
             new("VF35", "Client attacks a settlement and lands at its edge, as the mods' own flying vehicles can; it lands alike on both peers",
                 AttackEdgeAsync),
             new("VF38", "Client flies to a friendly settlement to trade and buys one thing; both peers have the same trade, cargo, silver and stock",
@@ -128,11 +136,11 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
             new("VF42", "A new day changes what the world costs vehicles; both peers have the new costs at the same tick", DayChangeAsync),
             // Last: a failure would leave the damage changed.
             new("VF18", "Client doubles ranged damage in the mod's settings; a hit costs both peers' vehicles twice as much, until a reset",
-                DamageSettingAsync),
+                DamageSettingAsync) { NeedsWindow = true },
             // Last: the client's settings file differs from the host's from here on.
             new("VF34", "Client saves a colour in the painter during the game; their settings file has it, and not the colony's settings; "
                 + "they join again with a file that differs from the host's",
-                PaletteAsync),
+                PaletteAsync) { NeedsWindow = true },
         ];
     }
 
@@ -738,6 +746,7 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
     {
         await LayOutAsync(Flying(controlInFlight: true));
         await host.RequestAsync("place settlement", "settlement_placed", new JsonObject { ["steps"] = 3 }, ct);
+        await WorldAsync(w => w["settlement_tile"] is not null);
         await UseWorldAsync("launch", new JsonObject { ["to"] = "settlement", ["option"] = "VF_AttackAndTargetLanding" });
         await RunWorldAsync(w => (int)w["waiting_to_land"]! == 1);
         var waiting = await WorldAsync();
@@ -757,7 +766,7 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
     {
         await LayOutAsync(Flying());
         await host.RequestAsync("place settlement", "settlement_placed", new JsonObject { ["steps"] = 3 }, ct);
-        var before = await WorldAsync(w => (bool)w["flyer_on_map"]!);
+        var before = await WorldAsync(w => (bool)w["flyer_on_map"]! && w["settlement_tile"] is not null);
         await UseWorldAsync("launch", new JsonObject { ["to"] = "settlement", ["option"] = "AttackAndDropAtEdge" });
         await WorldAsync(w => !(bool)w["flyer_on_map"]!);
         // The settlement's map starts paused.
@@ -774,6 +783,7 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
         layout["flyer_cargo"] = new JsonObject { [silver] = 500 };
         await LayOutAsync(layout);
         await host.RequestAsync("place settlement", "settlement_placed", new JsonObject { ["steps"] = 3, ["friendly"] = true }, ct);
+        await WorldAsync(w => w["settlement_tile"] is not null);
         await UseWorldAsync("launch", new JsonObject { ["to"] = "settlement", ["option"] = "TradeWith" });
         await RunWorldAsync(w => w["trades"]!.AsArray().Count == 1);
         var trading = await WorldAsync(w => w["trades"]!.AsArray().Count == 1);
@@ -819,7 +829,7 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
     {
         await LayOutAsync(Flying());
         await host.RequestAsync("place site", "site_placed", new JsonObject { ["steps"] = 3 }, ct);
-        var before = await WorldAsync(w => (bool)w["flyer_on_map"]!);
+        var before = await WorldAsync(w => (bool)w["flyer_on_map"]! && w["site_tile"] is not null);
         await UseWorldAsync("launch", new JsonObject { ["to"] = "site", ["option"] = "VF_LandVehicleEdge" });
         await WorldAsync(w => !(bool)w["flyer_on_map"]!);
         await RunUntilStoppedAsync("new map", speed: "Superfast");
@@ -842,7 +852,7 @@ internal sealed class VehicleFrameworkSuite : CompatSuite
         await host.RequestAsync("vehicle camp", "vehicle_camped", [], ct, 180);
         await host.RequestAsync("block camp edge", "camp_edge_blocked", [], ct, 60);
         await host.RequestAsync("place site", "site_placed", new JsonObject { ["steps"] = 3 }, ct);
-        var before = await WorldAsync(w => (bool)w["flyer_on_map"]!);
+        var before = await WorldAsync(w => (bool)w["flyer_on_map"]! && w["site_tile"] is not null);
         await UseWorldAsync("launch", new JsonObject { ["to"] = "site", ["option"] = "VF_LandVehicleEdge" });
         await WorldAsync(w => !(bool)w["flyer_on_map"]!);
         await client.RequestAsync("look at camp", "looking_at_camp", [], ct);

@@ -16,6 +16,13 @@ internal sealed record ModCase(string Id, string Name, Func<Task<JsonNode>> Run,
     /// then BLOCKED with this reason rather than run, and the suite goes on to the next.
     /// </summary>
     public string? BlockedBecause { get; init; }
+
+    /// <summary>
+    /// Whether the case only works while a game draws its interface: a field changed while a window, tab or gizmo draws,
+    /// a mod's settings window used, or something done to what the camera shows. A headless run draws nothing, and
+    /// reports the case BLOCKED instead of running it. A later case that uses what this one sets up needs the mark too.
+    /// </summary>
+    public bool NeedsWindow { get; init; }
 }
 
 /// <summary>
@@ -59,6 +66,12 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     /// <summary>Whether the game holds several colonies; the client then joins as a spectator.</summary>
     protected virtual bool Multifaction => false;
 
+    /// <summary>
+    /// Waits for what must end before the host's game is hosted, which replaces it. A mod may still work on it in the
+    /// background just after the start, soonest seen in a headless run.
+    /// </summary>
+    protected virtual Task BeforeHostingAsync() => Task.CompletedTask;
+
     /// <summary>Window types whose open count each peer reports, and the peers must agree on.</summary>
     protected virtual string[] Windows => [];
 
@@ -68,12 +81,12 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     private List<ModCase> AllCases => modCases ??= CheckIds(
     [
         new($"{Prefix}-join", JoinConfigs == ConfigSync.Off ? "Host and direct join" : $"Host and direct join, config sync: {JoinConfigs}",
-            () => Connect(JoinConfigs, Multifaction)),
+            HostAndJoinAsync),
         new($"{Prefix}-compat", "Multiplayer Compatibility initializes on both peers", CompatInitialized),
         .. ModCases(),
     ]);
 
-    public override List<CaseResult> Cases => cases ??= AllCases.Select(c => new CaseResult(c.Id, c.Name)).ToList();
+    public override List<CaseResult> Cases => cases ??= AllCases.Select(c => new CaseResult(c.Id, c.Name) { NeedsWindow = c.NeedsWindow }).ToList();
 
     private List<ModCase> CheckIds(List<ModCase> all)
     {
@@ -135,6 +148,12 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     {
         Console.WriteLine("Warm-joining the client, so the next case starts from the host's game...");
         await ResyncClientAsync();
+    }
+
+    private async Task<JsonNode> HostAndJoinAsync()
+    {
+        await BeforeHostingAsync();
+        return await Connect(JoinConfigs, Multifaction);
     }
 
     private Task<JsonNode> CompatInitialized()

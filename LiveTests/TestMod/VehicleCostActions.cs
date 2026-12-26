@@ -21,6 +21,7 @@ public static partial class Actions
     {
         Sync.RegisterSyncMethod(typeof(Actions), nameof(ApproachMidnight));
         StateGroups["vehicle_world_costs"] = _ => worldCostLog?.ToArray();
+        StateGroups["vehicle_world_ready"] = _ => WorldCostsReady();
         GuiHarmony.Patch(AccessTools.Method("Vehicles.World.WorldVehiclePathGrid:WorldComponentTick"),
             postfix: new HarmonyMethod(typeof(Actions), nameof(LogWorldCosts)));
     }
@@ -54,6 +55,13 @@ public static partial class Actions
             worldCostSeen = costs;
             worldCostLog.Add($"{Find.TickManager.TicksGame}: {costs}");
         }
+    }
+
+    // Whether the mod has worked out the costs once, and is not at it now. It keeps the task only while it runs.
+    private static bool WorldCostsReady()
+    {
+        var grid = AccessTools.Property("Vehicles.World.WorldVehiclePathGrid:Instance").GetValue(null);
+        return (int)ReadPath(grid, "allPathCostsRecalculatedDayOfYear") != -1 && ReadPath(grid, "curTask") == null;
     }
 
     // All tiles in one number, for the vehicle of the cases.

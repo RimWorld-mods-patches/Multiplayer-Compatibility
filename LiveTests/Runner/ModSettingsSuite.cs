@@ -168,22 +168,22 @@ internal sealed class ModSettingsSuite : CompatSuite
                 () => AtJoinAsync(XmlExtensions, ChemfuelFactorAsync)),
             new("SET02b", "Client raises Realistic Rooms' somewhat-spacious threshold mid-game; the 5x5 bedroom is only "
                 + "average-sized on both peers",
-                () => MidGameAsync(RoomStageMidGameAsync)),
+                () => MidGameAsync(RoomStageMidGameAsync)) { NeedsWindow = true },
             new("SET02c", "Client rejoins after the change to Realistic Rooms; the 5x5 bedroom is still average-sized on "
                 + "both peers",
-                () => MidGameAsync(RoomStageAfterRejoinAsync)),
+                () => MidGameAsync(RoomStageAfterRejoinAsync)) { NeedsWindow = true },
             new("SET02d", "Client turns off Realistic Rooms' filth tweak after only it has looked at a dirty bedroom; the "
                 + "room and the pawn in it get the uglier dirt on both peers, and the room still after a rejoin",
-                () => MidGameAsync(FilthTweakAsync)),
+                () => MidGameAsync(FilthTweakAsync)) { NeedsWindow = true },
             new("SET02e", "Two colonies with and without the filth tweak: a room has the beauty of its map's colony and a "
                 + "pawn sees that of their own, whoever looks first",
                 () => MidGameAsync(FilthColoniesAsync)),
             new("SET03b", "Client sets Stonecutting Extended's skill to Artistic mid-game; on both peers a pawn who cuts "
                 + "blocks learns Artistic",
-                () => MidGameAsync(StonecuttingMidGameAsync)),
+                () => MidGameAsync(StonecuttingMidGameAsync)) { NeedsWindow = true },
             new("SET03c", "Client rejoins after the change to Stonecutting Extended; a pawn who cuts blocks still learns "
                 + "Artistic on both peers",
-                () => MidGameAsync(StonecuttingAfterRejoinAsync)),
+                () => MidGameAsync(StonecuttingAfterRejoinAsync)) { NeedsWindow = true },
             new("SET03d", "Two colonies each keep their own stonecutting work and skill as the game switches between them, "
                 + "and a skill the mod does not have is refused",
                 () => MidGameAsync(StonecuttingColoniesAsync)),
@@ -192,28 +192,28 @@ internal sealed class ModSettingsSuite : CompatSuite
                 () => MidGameAsync(() => ArmorHandsAsync(true))),
             new("SET05b", "Client turns on Destroy Item's instant destruction mid-game; both peers destroy the item at "
                 + "the job's first step",
-                () => MidGameAsync(() => DestroyAsync("b", true))),
+                () => MidGameAsync(() => DestroyAsync("b", true))) { NeedsWindow = true },
             new("SET05c", "Client rejoins after the change to Destroy Item; both peers still destroy an item at once",
-                () => MidGameAsync(DestroyAfterRejoinAsync)),
+                () => MidGameAsync(DestroyAfterRejoinAsync)) { NeedsWindow = true },
             new("SET05d", "Client uses Destroy Item's settings window: drawing it sends nothing, a slider's drag is one "
                 + "change, two changes in a row both count, and a change taken back at once is gone",
-                () => MidGameAsync(DestroyWindowAsync)),
+                () => MidGameAsync(DestroyWindowAsync)) { NeedsWindow = true },
             new("SET05e", "Client leaves the game and has its own Destroy Item settings again",
-                () => MidGameAsync(DestroyOwnSettingsAsync)),
+                () => MidGameAsync(DestroyOwnSettingsAsync)) { NeedsWindow = true },
             new("SET05f", "Two colonies each keep their own Destroy Item settings as the game switches between them",
                 () => MidGameAsync(DestroyColoniesAsync)),
             new("SET07b", "Client turns off Trading Spot's visitors setting mid-game; both peers leave a visitor "
                 + "lord's chill spot alone",
-                () => MidGameAsync(VisitorsLeftAloneAsync)),
+                () => MidGameAsync(VisitorsLeftAloneAsync)) { NeedsWindow = true },
             new("SET07d", "Client turns off Trading Spot's work to place mid-game; the host's deconstruction of a spot "
                 + "and its new spot are done at once on both peers",
-                () => MidGameAsync(SpotWithoutWorkAsync)),
+                () => MidGameAsync(SpotWithoutWorkAsync)) { NeedsWindow = true },
             new("SET09b", "Client turns off Cook Spoiling First's home-zone limit mid-game; on both peers the cook takes "
                 + "the food that rots sooner outside the home area",
-                () => MidGameAsync(() => CookPickAsync("b", true, farAllowed: true))),
+                () => MidGameAsync(() => CookPickAsync("b", true, farAllowed: true))) { NeedsWindow = true },
             new("SET09c", "Client rejoins after the change to Cook Spoiling First; a new cook still takes the food outside "
                 + "the home area on both peers",
-                () => MidGameAsync(CookPickAfterRejoinAsync)),
+                () => MidGameAsync(CookPickAfterRejoinAsync)) { NeedsWindow = true },
             new("SET10b", "Client turns off Common Sense's separate meals mid-game; a meal put down on an insect-meat "
                 + "meal stacks alike",
                 () => MidGameAsync(() => MealsAsync("b", true)))
@@ -228,16 +228,16 @@ internal sealed class ModSettingsSuite : CompatSuite
                 () => MidGameAsync(LandformsAtJoinAsync)),
             new("SET12b", "Client disables landforms in Geological Landforms' window mid-game; it is told only the "
                 + "host can, and both games keep the host's landforms, on a new map too",
-                () => MidGameAsync(LandformsRefusedAsync)),
+                () => MidGameAsync(LandformsRefusedAsync)) { NeedsWindow = true },
             new("SET12c", "Host disables every landform in the window; on both peers earlier and new maps' tiles have "
                 + "none, and a mountain only a landform made passable cannot be reached",
-                () => MidGameAsync(LandformsDisabledAsync)),
+                () => MidGameAsync(LandformsDisabledAsync)) { NeedsWindow = true },
             new("SET12d", "Client, whose own files keep every landform, rejoins after the host disabled them; both "
                 + "worlds stay without them and no settings file changed",
-                () => MidGameAsync(LandformsAfterRejoinAsync)),
+                () => MidGameAsync(LandformsAfterRejoinAsync)) { NeedsWindow = true },
             new("SET12e", "Reset of Geological Landforms' settings: the client is refused; the host's drops its unsent "
                 + "change, takes effect on both peers and leaves its own options alone",
-                () => MidGameAsync(LandformsResetAsync)),
+                () => MidGameAsync(LandformsResetAsync)) { NeedsWindow = true },
         ];
     }
 

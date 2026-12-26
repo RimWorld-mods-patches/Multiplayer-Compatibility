@@ -57,9 +57,9 @@ internal sealed class VfePowerSuite : CompatSuite
             new("VFEPOW04", "Client rejoins with the generator off; it stays off with its fuel, and the client can switch it on",
                 RejoinAsync),
             new("VFEPOW05", "Client changes in the mod's settings how much fuel a corpse gives; both peers' generators get that",
-                FuelSettingAsync),
+                FuelSettingAsync) { NeedsWindow = true },
             new("VFEPOW06", "Client changes the solar output in the mod's settings; both peers' generators make that much",
-                SolarSettingAsync),
+                SolarSettingAsync) { NeedsWindow = true },
         ];
     }
 

@@ -57,7 +57,7 @@ internal sealed class DefensivePositionsSuite : CompatSuite
             new("DP01", "Client saves a position for a drafted colonist", SavePositionAsync),
             new("DP02", "Host sends the colonist to the position the client saved", SendToSavedAsync),
             new("DP03", "Client switches to advanced mode and saves slot 3", AdvancedSlotAsync),
-            new("DP04", "Client assigns two colonists to squad 1; host selects squad 1", SquadAsync),
+            new("DP04", "Client assigns two colonists to squad 1; host selects squad 1", SquadAsync) { NeedsWindow = true },
         ];
     }
 

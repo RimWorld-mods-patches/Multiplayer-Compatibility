@@ -61,7 +61,7 @@ internal sealed class VfeFarmingSuite : CompatSuite
             new("VFEF04", "Save/reload with the button on; the hares do the same on both peers, and the client's button "
                 + "still works", ReloadAsync),
             new("VFEF05", "The sprinkler runs with the client's camera in a far corner of the map; the plants in its reach "
-                + "grow alike", () => SprinkleAsync(hostOnB: false, clientOnB: false)),
+                + "grow alike", () => SprinkleAsync(hostOnB: false, clientOnB: false)) { NeedsWindow = true },
             new("VFEF06", "The sprinkler runs on map A while the client views map B", () => SprinkleAsync(hostOnB: false, clientOnB: true)),
             new("VFEF07", "The sprinkler runs on map A, which the client views, while the host views map B",
                 () => SprinkleAsync(hostOnB: true, clientOnB: false)),
@@ -106,6 +106,11 @@ internal sealed class VfeFarmingSuite : CompatSuite
         };
     }
 
+    private static bool FledHaresMoved(JsonNode now, JsonNode placed)
+    {
+        return new[] { WildHare, TameHare }.All(h => !Fled(now, h) || (string?)now["hares"]![h] != (string?)placed["hares"]![h]);
+    }
+
     private async Task NewSiteAsync()
     {
         await host.InvokeAsync("pause", ct);
@@ -132,7 +137,9 @@ internal sealed class VfeFarmingSuite : CompatSuite
         var placed = await WaitPeersAsync(ScarecrowRequest(), [],
             r => Hare(r, TameHare) != null && Hare(r, WildHare) != null && Scarecrow(r)["scared"]!.AsArray().Count == 0);
         var start = (int)placed[0]["state"]!["tick"]!;
-        await RunAsync(ScarecrowRequest(), s => Fled(s["scarecrow"]!, WildHare) || (int)s["tick"]! > start + (2 * Pulse));
+        // A frightened hare is on its cell for some ticks more.
+        await RunAsync(ScarecrowRequest(), s => (Fled(s["scarecrow"]!, WildHare) && FledHaresMoved(s["scarecrow"]!, Scarecrow(placed[0])))
+            || (int)s["tick"]! > start + (2 * Pulse));
         var after = await WaitPeersAsync(ScarecrowRequest(), []);
         var evidence = new JsonObject { ["placed"] = Arr(placed), ["after"] = Arr(after) };
         var state = Scarecrow(after[0]);
@@ -170,6 +177,7 @@ internal sealed class VfeFarmingSuite : CompatSuite
 
         await ViewBothAsync(hostOnB, clientOnB);
         var layout = await host.RequestAsync("sprinkler layout", "sprinkler_layout", new JsonObject(), ct);
+        await WaitInspect(i => Spawned(i, "sprinkler"));
         var before = await WaitPeersAsync(SprinklerRequest(), []);
         if (!hostOnB && !clientOnB)
         {

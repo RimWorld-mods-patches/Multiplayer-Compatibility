@@ -57,7 +57,7 @@ internal sealed class RoadsOfTheRimSuite : CompatSuite
         return
         [
             new("RR01", "Client adds a construction site from a caravan; both peers have it with the same ID", AddSiteAsync),
-            new("RR02", "Client picks a dirt path to the next tile and starts work; progress is equal for a day", BuildPathAsync),
+            new("RR02", "Client picks a dirt path to the next tile and starts work; progress is equal for a day", BuildPathAsync) { NeedsWindow = true },
             new("RR03", "Client stops work on a site, then the host removes it", StopAndRemoveAsync),
             new("RR04", "Client asks an ally for help from the comms console; the help and its work are equal", AskForHelpAsync),
         ];
