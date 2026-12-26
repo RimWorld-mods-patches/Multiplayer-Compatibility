@@ -121,9 +121,12 @@ public static partial class Actions
 
         var factory = NamedThing(Factory);
         var process = ProcessesOf(factory).Cast<object>().FirstOrDefault();
+        var age = Find.TickManager.TicksGame - factory.thingIDNumber;
         return new
         {
             id = factory.thingIDNumber,
+            // Goes up by one each time it works. Rounded down, also when its ID is higher than the tick.
+            rare_ticks = (age - GenMath.PositiveMod(age, GenTicks.TickRareInterval)) / GenTicks.TickRareInterval,
             overclock = (float)ReadPath(ProcessorOf(factory), "overclockMultiplier"),
             process = process == null ? null : ((Def)ReadPath(process, "def")).defName,
             ticks = process == null ? 0 : (int)ReadPath(process, "ticksOrQualityTicks"),

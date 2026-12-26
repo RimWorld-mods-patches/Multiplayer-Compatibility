@@ -275,7 +275,7 @@ internal sealed class VfeFactorySuite(Peer hostPeer, Peer clientPeer, Cancellati
     private const string Overclock = "PipeSystem.Window_Overclock";
 
     protected override string Prefix => "VEFP";
-    // The overclock patch is the framework's; Factory itself has no compat patch.
+    // The overclock patch is the framework's; Factory's own patch is for its conveyors and hoppers.
     protected override string[] CompatFor => [VanillaExpandedFramework.PackageId];
     protected override bool ResyncAfterFailure => true;
 
@@ -303,7 +303,7 @@ internal sealed class VfeFactorySuite(Peer hostPeer, Peer clientPeer, Cancellati
         await OverclockAsync(client, 1.5f);
         await CloseAsync(client);
         var after = await FactoryAsync();
-        RequireTime(before, after, 1.5, 0);
+        RequireTime(before, after, 1.5);
 
         await RunUntilStoppedAsync("factory finished", new JsonObject { ["within"] = Left(after) + 500 }, "Ultrafast");
         var end = await FactoryAsync();
@@ -326,9 +326,14 @@ internal sealed class VfeFactorySuite(Peer hostPeer, Peer clientPeer, Cancellati
         var worked = await FactoryAsync();
         await CloseAsync(host);
         var second = await FactoryAsync();
-        RequireTime(before, first, 2, 0);
-        RequireTime(before, worked, 2, GenRareTicks);
-        RequireTime(before, second, 2, GenRareTicks);
+        RequireTime(before, first, 2);
+        RequireTime(before, worked, 2);
+        RequireTime(before, second, 2);
+        if (Worked(first, worked) == 0)
+        {
+            throw new CaseFailure("The smelter did not work while the host's window was open", Evidence(before, first, worked, second));
+        }
+
         return Evidence(before, first, worked, second);
     }
 
@@ -340,7 +345,7 @@ internal sealed class VfeFactorySuite(Peer hostPeer, Peer clientPeer, Cancellati
         await OverclockAsync(client, 1f);
         await CloseAsync(client);
         var after = await FactoryAsync();
-        RequireTime(before, after, 1, 0);
+        RequireTime(before, after, 1);
         return Evidence(before, after);
     }
 
@@ -384,10 +389,13 @@ internal sealed class VfeFactorySuite(Peer hostPeer, Peer clientPeer, Cancellati
 
     private static int Left(JsonNode factory) => (int)factory["ticks_left"]!;
 
+    // The ticks it has worked in between. The game runs on for a moment after a stop, so they are counted, not assumed.
+    private static int Worked(JsonNode before, JsonNode after) => ((int)after["rare_ticks"]! - (int)before["rare_ticks"]!) * GenRareTicks;
+
     // Each change cuts both times to whole ticks.
-    private static void RequireTime(JsonNode before, JsonNode after, double overclock, int worked)
+    private static void RequireTime(JsonNode before, JsonNode after, double overclock)
     {
-        var (left, ticks) = (Left(before) / overclock - worked, (int)before["ticks"]! / overclock);
+        var (left, ticks) = (Left(before) / overclock - Worked(before, after), (int)before["ticks"]! / overclock);
         if (Math.Abs(Left(after) - left) > 2 || Math.Abs((int)after["ticks"]! - ticks) > 2)
         {
             throw new CaseFailure($"At {overclock:P0} there should be {left:F0} of {ticks:F0} ticks left", Evidence(before, after));
