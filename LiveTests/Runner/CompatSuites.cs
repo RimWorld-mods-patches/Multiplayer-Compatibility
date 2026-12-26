@@ -33,6 +33,7 @@ internal static partial class Suites
         VanillaTraitsExpandedSuite.Definition,
         VanillaTraitsExpandedColoniesSuite.Definition,
         DubsMintMinimapSuite.Definition,
+        VanillaBrewingExpandedSuite.Definition,
         RpgStyleInventorySuite.Definition,
         CommonSenseRpgInventorySuite.Definition,
         QualityBuilderSuite.Definition,
