@@ -50,6 +50,7 @@ public static partial class Actions
         StateGroups["vehicle"] = _ => VehicleState();
         StateGroups["vehicle_windows"] = _ => VehicleWindowState();
         RegisterVehicleWorld();
+        RegisterVehicleWaits();
         RegisterVehicleCosts();
         StopConditions["vehicle at"] = request =>
         {

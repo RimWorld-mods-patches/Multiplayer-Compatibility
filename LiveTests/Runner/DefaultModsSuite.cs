@@ -75,6 +75,7 @@ internal sealed class DefaultModsSuite : CompatSuite
             Mod("scherub.stonecuttingextended", "Stonecutting Extended", 2571676542),
             Mod("memegoddess.tdsbugfixes", "TDS Bug Fixes - Continued", 3529433984),
             Mod("smashphil.dropspot", "Trade Ships Drop Spot", 1969732297),
+            Mod("CH4AcKO3.SearchAndRescue", "Search and Rescue", 3796056278),
             Mod("ziamor.turretlos", "Turret Line of Sight (LOS) Overlay", 3552930249),
             Mod("madarauchiha.undraftaftertucking", "Undraft After Tucking", 2157495459),
             Mod("memegoddess.usebedrolls", "Use Bedrolls - Continued", 3534169351),
@@ -98,8 +99,9 @@ internal sealed class DefaultModsSuite : CompatSuite
     /// <summary>
     /// One setting per mod of the list whose settings change what the colony does, not only what is drawn: the client
     /// sets it to <see cref="ClientSetting.Value"/>, unlike the default the host keeps. Chosen from the settings probe of
-    /// 2026-12-12, which listed every ModSettings field of the list (kept in artifacts/rimw40/settings-probe.json). Some
-    /// apply only when the game starts, which the client's restart covers.
+    /// 2026-12-12, which listed every ModSettings field of the list (kept in artifacts/rimw40/settings-probe.json).
+    /// Search and Rescue joined the list later; its setting is the one its own suite uses. Some apply only when the game
+    /// starts, which the client's restart covers.
     /// </summary>
     private sealed record ClientSetting(string Mod, string Field, JsonNode Value);
 
@@ -115,6 +117,7 @@ internal sealed class DefaultModsSuite : CompatSuite
         new("Memegoddess.SmartMedicine", "stockUp", false),
         new("Krelinos.SocialEXPFromTrade", "GlobalMultiplier", 2),
         new("Scherub.StonecuttingExtended", "workAmountMultiplier", 0.5),
+        new("CH4AcKO3.SearchAndRescue", "MedicalCoordinationMode", "MarkedOnly"),
         new("Memegoddess.UseBedrolls", "unassignOnExit", false),
         new("Cash.WorkPriorityOptimiser", "highPriorityCount", 4),
         new("Mlie.WeHadATrader", "IgnoreGuests", true),
