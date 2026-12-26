@@ -30,6 +30,8 @@ internal static partial class Suites
         VehicleFrameworkSuite.Definition,
         VanillaHairExpandedSuite.Definition,
         DubsBadHygieneSuite.Definition,
+        VanillaTraitsExpandedSuite.Definition,
+        VanillaTraitsExpandedColoniesSuite.Definition,
         RpgStyleInventorySuite.Definition,
         CommonSenseRpgInventorySuite.Definition,
         QualityBuilderSuite.Definition,
