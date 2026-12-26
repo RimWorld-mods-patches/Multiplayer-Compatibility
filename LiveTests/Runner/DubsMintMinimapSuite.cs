@@ -48,15 +48,16 @@ internal sealed class DubsMintMinimapSuite : CompatSuite
         return
         [
             new("DMMM01", "Client closes the minimap, opens it and turns its locator on; the host's window and the game are unchanged",
-                WindowAsync),
+                WindowAsync) { NeedsWindow = true },
             new("DMMM02", "Client changes the minimap's settings; the host's are unchanged, and the client keeps them when they join again",
                 SettingsAsync) { NeedsWindow = true },
-            new("DMMM03", "Client pings with the minimap's button; both players see it at that cell", () => PingAsync("ping")),
-            new("DMMM04", "Client pings with the key; both players see it at the cell under the mouse", () => PingAsync("ping key")),
+            new("DMMM03", "Client pings with the minimap's button; both players see it at that cell", () => PingAsync("ping")) { NeedsWindow = true },
+            new("DMMM04", "Client pings with the key; both players see it at the cell under the mouse",
+                () => PingAsync("ping key")) { NeedsWindow = true },
             new("DMMM05", "Client turns attack alerts on and an enemy shoots; only the client is alerted, and the peers stay alike",
                 AlertAsync) { NeedsWindow = true },
             new("DMMM06", "Client pings on a second map while the host looks at the first; it is on the second map for both",
-                SecondMapAsync),
+                SecondMapAsync) { NeedsWindow = true },
         ];
     }
 

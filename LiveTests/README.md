@@ -46,8 +46,9 @@ BLOCKED on a game without that DLC, and the run can still pass.
 With `--headless` the games have no windows at all, for a computer without a monitor. It is not faster and uses more
 CPU time. Cases that only work while a game draws, marked with `NeedsWindow = true` on their `ModCase`, are BLOCKED and
 the others still run. Mark every new case that uses `GuiGizmo`, `GuiWindow`, a `GuiTab…Async` method, `DrawnAsync` or
-`UseSettingsAsync`, whose own test-mod action waits for a draw, that depends on what the camera shows or on the colonist
-bar (a headless game's screen has no size, and laying out the bar never ends), or that uses what such a case set up.
+`UseSettingsAsync`, whose own test-mod action waits for a draw, whose mod opens a window or reads a key while it draws,
+that depends on what the camera shows or on the colonist bar (a headless game's screen has no size, and laying out the
+bar never ends), or that uses what such a case set up.
 Headless games also answer faster than drawn ones, and start at an earlier tick: when the host sets something up and the
 client uses it, wait until both peers have it.
 
