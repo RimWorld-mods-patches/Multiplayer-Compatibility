@@ -1,14 +1,16 @@
 # Multiplayer-Compatibility
 
+RimOPS maintains this fork of [rwmt/Multiplayer-Compatibility](https://github.com/rwmt/Multiplayer-Compatibility)
+for RimWorld 1.7. It keeps the supported mods below in sync between players.
+
+Install [RimOPS Multiplayer](https://github.com/RimOPS/Multiplayer/releases), our fork of Zetrith’s Multiplayer, first. Then
+[download Multiplayer-Compatibility](https://github.com/RimOPS/Multiplayer-Compatibility/releases).
+[Report a problem](https://github.com/RimOPS/Multiplayer-Compatibility/issues) or open a pull request
+against [integration](https://github.com/RimOPS/Multiplayer-Compatibility/tree/integration).
+
 <p align="center">
-  <img src="https://raw.githubusercontent.com/rwmt/Multiplayer-Compatibility/master/About/Preview.png">
+  <img src="About/Preview.png" alt="Multiplayer-Compatibility">
 </p>
-
-Compatibility for random mods, you are encouraged to take it into your own mod
-
-Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=1629973374
-
-Requires latest Zetrith's Multiplayer: [Download](https://github.com/rwmt/Multiplayer)
 
 Support added to these mods | _
 ---|---
@@ -134,7 +136,7 @@ Vanilla Factions Expanded - Insectoids | [![url][steam]](https://steamcommunity.
 Vanilla Factions Expanded - Mechanoids | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=2329011599) [![url][repo]](https://github.com/Vanilla-Expanded/VanillaFactionsExpanded-Mechanoid)
 Vanilla Factions Expanded - Medieval | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=2023513450) [![url][repo]](https://github.com/Vanilla-Expanded/VanillaFactionsExpanded-Medieval)
 Vanilla Factions Expanded - Pirates | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=2723801948) [![url][repo]](https://github.com/Vanilla-Expanded/VanillaFactionsExpanded-Pirates)
-Fanilla Factions Expanded - Settlers | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=2052918119) [![url][repo]](https://github.com/Vanilla-Expanded/VanillaFactionsExpanded-Settlers)
+Vanilla Factions Expanded - Settlers | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=2052918119) [![url][repo]](https://github.com/Vanilla-Expanded/VanillaFactionsExpanded-Settlers)
 Vanilla Factions Expanded - Vikings | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=2231295285) [![url][repo]](https://github.com/Vanilla-Expanded/VanillaFactionsExpanded-Vikings)
 Vanilla Fishing Expanded | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=1914064942) [![url][repo]](https://github.com/Vanilla-Expanded/VanillaFishingExpanded)
 Vanilla Furniture Expanded | [![url][steam]](https://steamcommunity.com/workshop/filedetails/?id=1718190143) [![url][repo]](https://github.com/Vanilla-Expanded/VanillaFurnitureExpanded)
@@ -159,13 +161,9 @@ Windows | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id
 Work Tab | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=725219116) [![url][repo]](https://github.com/fluffy-mods/WorkTab)
 Compositable Loadouts | [![url][steam]](https://steamcommunity.com/workshop/filedetails/?id=2679126859) [![url][repo]](https://github.com/simplyWiri/Loadout-Compositing)
 Save Our Ship 2 | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=1909914131) 
-Vanilla Expanded Framework and other Vanilla Expanded mods | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=2023507013) [![url][repo]](https://github.com/Vanilla-Expanded/VanillaExpandedFramework)
 Vanilla Factions Expanded - Classical | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=2787850474) [![url][repo]](https://github.com/Vanilla-Expanded/VanillaFactionsExpanded-Classical)
 Vanilla Factions Expanded - Empire | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=2938820380) [![url][repo]](https://github.com/Vanilla-Expanded/VanillaFactionsExpanded-Empire)
 ZombieLand | [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=928376710) [![url][repo]](https://github.com/pardeike/Zombieland)
-
-
-WIP. Feel free to PR more if you want them included in Multiplayer Compatibility Release [![url][steam]](https://steamcommunity.com/sharedfiles/filedetails/?id=1629973374)
 
 [repo]: https://i.imgur.com/lMH6WZV.png
 [steam]: https://i.imgur.com/XEAiSka.png
