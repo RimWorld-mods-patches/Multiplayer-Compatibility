@@ -30,7 +30,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macos.yml runs separately so runner shortages cannot block CI.
+        os: [ubuntu-latest, windows-latest]
         configuration: [Debug, Release]
     steps:
       - name: Checkout repository

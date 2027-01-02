@@ -32,8 +32,25 @@ public static partial class Actions
     // destroy, end job) forget them, so the first search after one is always logged.
     private static readonly Dictionary<int, string> LastBillSearch = new();
 
+    // The tick of each worker's last search that found ingredients, other than a player's interface's. Forgotten with the
+    // events: the next step can start at the tick of the last search, and must not find that one.
+    private static readonly Dictionary<string, int> LastFoundSearch = new();
+
+    private static void ForgetBillSearches()
+    {
+        LastBillSearch.Clear();
+        LastFoundSearch.Clear();
+    }
+
     private static void RegisterBillSearch()
     {
+        // The worker "pawn" has found ingredients at the tick "since" or later.
+        ExactConditions["bill search"] = request =>
+        {
+            var worker = Str(request, "pawn");
+            var since = Int(request, "since", 0);
+            return () => LastFoundSearch.TryGetValue(worker, out var tick) && tick >= since;
+        };
         Sync.RegisterSyncMethod(typeof(Actions), nameof(EndJob));
         new Harmony("rwmt.compat-live-tests.bill-search").Patch(
             AccessTools.Method(typeof(WorkGiver_DoBill), "TryFindBestBillIngredients"),
@@ -72,6 +89,11 @@ public static partial class Actions
             : cachedAt == tick ? "fresh"
             : "cache";
         var inInterface = MP.InInterface;
+        if (__result && !inInterface)
+        {
+            LastFoundSearch[worker] = tick;
+        }
+
         var key = string.Join("|", bill.GetUniqueLoadID(), __result, string.Join(",", picks), source, cachedAt, inInterface);
         if (source == "cache" && LastBillSearch.TryGetValue(pawn.thingIDNumber, out var last) && last == key)
         {
@@ -135,17 +157,19 @@ public static partial class Actions
     public static void EndJobRequest()
     {
         var name = Str(Request(), "pawn");
-        Require(NamedThing(name) is Pawn { Spawned: true }, $"{name} is not a spawned pawn");
-        EndJob(name);
+        var pawn = NamedThing(name) as Pawn;
+        Require(pawn is { Spawned: true }, $"{name} is not a spawned pawn");
+        EndJob(pawn);
     }
 
+    // With the pawn rather than its name this is a command of the pawn's map, as a player's order is. So the search that it
+    // brings about has the time of the map's clock; a command without anything on a map has the world's.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void EndJob(string pawnName)
+    public static void EndJob(Pawn pawn)
     {
         RequireSynchronized("Ending a job must be synchronized");
-        var pawn = (Pawn)NamedThing(pawnName);
         var job = pawn.CurJob?.def.defName;
-        LastBillSearch.Clear();
+        ForgetBillSearches();
         var carried = pawn.carryTracker?.CarriedThing;
         var carriedId = carried == null ? null : $"{carried.ThingID} x{carried.stackCount}";
         carried?.Destroy();
@@ -154,6 +178,6 @@ public static partial class Actions
             pawn.jobs.EndCurrentJob(Verse.AI.JobCondition.InterruptForced);
         }
 
-        Emit("job_ended", new { pawn = pawnName, tick = Find.TickManager.TicksGame, job, carried = carriedId });
+        Emit("job_ended", new { pawn = NameOf(pawn), tick = Find.TickManager.TicksGame, job, carried = carriedId });
     }
 }

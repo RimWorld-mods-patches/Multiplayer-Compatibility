@@ -41,7 +41,14 @@ public static partial class Actions
     {
         RequireSynchronized("Starting a job must be synchronized");
         var pawn = (Pawn)NamedThing(pawnName);
-        var job = JobMaker.MakeJob(JobDefOf.FinishFrame, NamedThing(frameName));
+        var frame = NamedThing(frameName);
+        // A colonist who started on the frame by themselves holds it.
+        foreach (var other in pawn.Map.mapPawns.FreeColonistsSpawned.Where(p => p != pawn && p.CurJob?.targetA.Thing == frame).ToList())
+        {
+            other.jobs.EndCurrentJob(JobCondition.InterruptForced, startNewJob: false);
+        }
+
+        var job = JobMaker.MakeJob(JobDefOf.FinishFrame, frame);
         pawn.jobs.StartJob(job, JobCondition.InterruptForced);
         Require(pawn.CurJob == job, $"{pawnName} did not take the job: it is on {pawn.CurJob?.def.defName ?? "none"}");
         Emit("qb_building", new { pawn = pawnName, frame = frameName, player_forced = job.playerForced });

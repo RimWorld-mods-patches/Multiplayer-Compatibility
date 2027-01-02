@@ -33,7 +33,7 @@ namespace Multiplayer.Compat
                 (PatchAbilities, "Abilities", true),
                 (PatchHireableFactions, "Hireable Factions", false),
                 (PatchVanillaFurnitureExpanded, "Vanilla Furniture Expanded", true),
-                (PatchAnimalBehaviour, "Animal Behaviour", false),
+                (() => PatchAnimalBehaviour(mod), "Animal Behaviour", false),
                 (PatchMVCF, "Multi-Verb Combat Framework", false),
                 (PatchVanillaApparelExpanded, "Vanilla Apparel Expanded", false),
                 (PatchPipeSystem, "Pipe System", true),
@@ -127,7 +127,7 @@ namespace Multiplayer.Compat
         private static void PatchVanillaApparelExpanded() 
             => MpCompat.RegisterLambdaMethod("VEF.Apparels.CompSwitchApparel", "CompGetWornGizmosExtra", 0);
 
-        private static void PatchAnimalBehaviour()
+        private static void PatchAnimalBehaviour(ModContentPack mod)
         {
             // RNG
             PatchingUtilities.PatchSystemRand("VEF.AnimalBehaviours.DamageWorker_ExtraInfecter:ApplySpecialEffectsToPart", false);
@@ -155,6 +155,29 @@ namespace Multiplayer.Compat
                 MpCompat.RegisterLambdaDelegate(type, "GetGizmos", 0);
             else
                 MpCompat.RegisterLambdaDelegate("VEF.AnimalBehaviours.Pawn_GetGizmos_Patch", "Postfix", 1);
+
+            // Stop or allow what an animal does by itself, once it is trained to obey (Odyssey): digging, gas, corpse decay.
+            foreach (var comp in new[] { "CompDigWhenHungry", "CompDigPeriodically", "CompGasProducer", "CompCorpseDecayer" })
+            {
+                MpCompat.RegisterLambdaMethod("VEF.AnimalBehaviours." + comp, "CompGetGizmosExtra", 0, 1);
+            }
+
+            // Read in the tick, from each player's own settings. Some do more than their name says: hovering is what a step
+            // costs, the particles are gas and filth on the map, and an animal that changes its graphic by the terrain also
+            // changes its hediffs. The one left out, flagResurrection, only changes a hediff's label;
+            // a change to it during a multiplayer game is not written to the player's file.
+            // Values are kept by package ID, so no other Mod class of the framework can be registered beside this one.
+            var settings = AccessTools.TypeByName("VEF.AnimalBehaviours.AnimalBehaviours_Settings");
+            string[] options =
+            [
+                "flagCorpseDecayingEffect", "flagDigWhenHungry", "flagAnimalParticles", "flagAsexualReproduction",
+                "flagBlinkMechanics", "flagBuildPeriodically", "flagDigPeriodically", "flagChargeBatteries",
+                "flagExplodingAnimalEggs", "flagHovering", "flagGraphicChanging", "flagEffecters", "flagRegeneration",
+                "flagUntameable",
+            ];
+            SyncedModSettings.Register(mod, AccessTools.TypeByName("VEF.AnimalBehaviours.AnimalBehaviours_Mod"),
+                options.Select(SyncedModSettings.Setting (name) => new SyncedModSettings.Setting<bool>(name,
+                    AccessTools.StaticFieldRefAccess<bool>(AccessTools.DeclaredField(settings, name)))).ToArray());
         }
 
         private static void PatchKCSG()
@@ -236,18 +259,25 @@ namespace Multiplayer.Compat
         private static AccessTools.FieldRef<object, string> processIdField;
         private static AccessTools.FieldRef<object, Def> processDefField;
         private static AccessTools.FieldRef<object, int> processTargetCountField;
+        private static AccessTools.FieldRef<object, int> processCountField;
+        private static AccessTools.FieldRef<object, BillRepeatModeDef> processRepeatModeField;
+        private static AccessTools.FieldRef<object, QualityCategory> processQualityToOutputField;
         private static AccessTools.FieldRef<object, float> processProgressField;
         private static AccessTools.FieldRef<object, bool> processSuspendedField;
         // ProcessStack
         private static FastInvokeHandler processStackAddProcessMethod;
         private static FastInvokeHandler processStackNotifyProcessChangeMethod;
         private static AccessTools.FieldRef<object, IList> processStackProcessesField;
+        private static AccessTools.FieldRef<object, object> processStackCurrentProcessField;
         // ProcessUtility
         private static AccessTools.FieldRef<IDictionary> processUtilityClipboardField;
 
         // Overclock
         private static AccessTools.FieldRef<object, ThingComp> processorField;
         private static ISyncField overclockMultiplier;
+        private static AccessTools.FieldRef<object, float> overclockMultiplierField;
+        private static FastInvokeHandler processorProcessGetter;
+        private static FastInvokeHandler processNotifyOverclockChangeMethod;
 
         #endregion
 
@@ -263,7 +293,8 @@ namespace Multiplayer.Compat
             MpCompat.RegisterLambdaMethod(type, "Settings", MethodType.Getter, 0);
             // Extract at current quality (0), and debug: finish in 10 ticks (3), advance progress 1 day (4), empty wastepacks (5).
             // 2 is newly added for overclock 
-            MpCompat.RegisterLambdaMethod(type, nameof(ThingComp.CompGetGizmosExtra), 0);
+            // The closure also holds the copied processes for paste, which this button does not use.
+            MpCompat.RegisterLambdaDelegate(type, nameof(ThingComp.CompGetGizmosExtra), ["<>4__this"], 0);
             MpCompat.RegisterLambdaDelegate(type, nameof(ThingComp.CompGetGizmosExtra), 3, 4, 5).SetDebugOnly();
             // Handle paste (1) gizmo differently, since we need to also sync the clipboard.
             MpCompat.harmony.Patch(MpMethodUtil.GetLambda(type, nameof(ThingComp.CompGetGizmosExtra), lambdaOrdinal: 1),
@@ -276,13 +307,18 @@ namespace Multiplayer.Compat
             processIdField = AccessTools.FieldRefAccess<string>(type, "id");
             processDefField = AccessTools.FieldRefAccess<Def>(type, "def");
             processTargetCountField = AccessTools.FieldRefAccess<int>(type, "targetCount");
+            processCountField = AccessTools.FieldRefAccess<int>(type, "processCount");
+            processRepeatModeField = AccessTools.FieldRefAccess<BillRepeatModeDef>(type, "repeatMode");
+            processQualityToOutputField = AccessTools.FieldRefAccess<QualityCategory>(type, "qualityToOutput");
             processProgressField = AccessTools.FieldRefAccess<float>(type, "progress");
             processSuspendedField = AccessTools.FieldRefAccess<bool>(type, "suspended");
             MP.RegisterSyncWorker<object>(SyncProcess, type, true);
             // Called (together with delete on process stack) when deleting. Other places this is called from don't matter.
             MP.RegisterSyncMethod(type, "ResetProcess");
-            // Make x (0), make forever (1)
-            MpCompat.RegisterLambdaMethod(type, "Options", MethodType.Getter, 0, 1);
+            // Do x times (0), do until you have x (1), do forever (2)
+            MpCompat.RegisterLambdaMethod(type, "Options", MethodType.Getter, 0, 1, 2);
+            // Target quality, from awful (0) to legendary (6)
+            MpCompat.RegisterLambdaMethod(type, "QualitySelections", MethodType.Getter, 0, 1, 2, 3, 4, 5, 6);
             MP.RegisterSyncMethod(MpMethodUtil.MethodOf(SyncedProcessModifyTargetCountButton));
             MP.RegisterSyncMethod(MpMethodUtil.MethodOf(SyncedProcessSuspendButton));
             MpCompat.harmony.Patch(AccessTools.DeclaredMethod(type, "DoInterface"),
@@ -293,6 +329,11 @@ namespace Multiplayer.Compat
             processStackAddProcessMethod = MethodInvoker.GetHandler(AccessTools.DeclaredMethod(type, "AddProcess"));
             processStackNotifyProcessChangeMethod = MethodInvoker.GetHandler(AccessTools.DeclaredMethod(type, "Notify_ProcessChange"));
             processStackProcessesField = AccessTools.FieldRefAccess<IList>(type, "processes");
+            processStackCurrentProcessField = AccessTools.FieldRefAccess<object>(type, "currentProcess");
+            // Chooses the current process when asked for it, and drawing the building, its gizmos or its tab asks too.
+            MpCompat.harmony.Patch(AccessTools.DeclaredPropertyGetter(type, "FirstCanDo"),
+                prefix: new HarmonyMethod(PreFirstCanDo),
+                postfix: new HarmonyMethod(PostFirstCanDo));
             MpCompat.harmony.Patch(AccessTools.DeclaredMethod(type, "Reorder"),
                 prefix: new HarmonyMethod(PreProcessStackReorder));
             // It's not easily possible to sync ProcessStack since it has no reference to its parent.
@@ -318,7 +359,15 @@ namespace Multiplayer.Compat
                 transpiler: new HarmonyMethod(ReplaceProcessorITabButtons));
 
             // Sync OverclockMultiplier window
-            overclockMultiplier = MP.RegisterSyncField(AccessTools.Field(advancedResourceProcessorType, "overclockMultiplier"));
+            overclockMultiplierField = AccessTools.FieldRefAccess<float>(advancedResourceProcessorType, "overclockMultiplier");
+            processorProcessGetter = MethodInvoker.GetHandler(AccessTools.DeclaredPropertyGetter(advancedResourceProcessorType, "Process"));
+            // The window changes the time left of the running process when it closes, for the player who closes it. Here
+            // it changes for all with each change of the overclock, so it doesn't matter who closes which window when.
+            var notifyOverclockChange = AccessTools.DeclaredMethod("PipeSystem.Process:Notify_OverclockChange");
+            processNotifyOverclockChangeMethod = MethodInvoker.GetHandler(notifyOverclockChange);
+            MpCompat.harmony.Patch(notifyOverclockChange, prefix: new HarmonyMethod(PreNotifyOverclockChange));
+            overclockMultiplier = MP.RegisterSyncField(AccessTools.Field(advancedResourceProcessorType, "overclockMultiplier"))
+                .PreApply(PreApplyOverclock);
             type = AccessTools.TypeByName("PipeSystem.Window_Overclock");
             processorField = AccessTools.FieldRefAccess<ThingComp>(type, "building");
             MpCompat.harmony.Patch(AccessTools.Method(type, "DoWindowContents"),
@@ -360,6 +409,26 @@ namespace Multiplayer.Compat
             offset = num - index;
         }
 
+        // Only what the interface shows may depend on when a player looks, not which process the building does next.
+        private static bool PreFirstCanDo(object ___currentProcess, ref object __result)
+        {
+            if (!MP.InInterface || ___currentProcess == null)
+            {
+                return true;
+            }
+
+            __result = ___currentProcess;
+            return false;
+        }
+
+        private static void PostFirstCanDo(object __instance, bool __runOriginal)
+        {
+            if (__runOriginal && MP.InInterface)
+            {
+                processStackCurrentProcessField(__instance) = null;
+            }
+        }
+
         private static bool PrePasteProcessesGizmo(object __instance)
         {
             if (!MP.IsInMultiplayer)
@@ -378,9 +447,8 @@ namespace Multiplayer.Compat
             if (clipboard[owner.parent.def] is not IList processes || processes.Count == 0)
                 return false;
 
-            // Rather than using the processes themselves, grab a list of their defs and target count
-            var list = processes.Cast<object>().Select(process => (processDefField(process), processTargetCountField(process))).ToList();
-            SyncedPasteProcesses(owner, list);
+            // The mod pastes normal quality with this gizmo, unlike with the button in the tab.
+            SyncedPasteProcesses(owner, CopiedProcesses(processes, _ => QualityCategory.Normal));
             return false;
         }
 
@@ -396,11 +464,31 @@ namespace Multiplayer.Compat
             MP.WatchEnd();
         }
 
+        private static bool PreNotifyOverclockChange() => !MP.InInterface;
+
+        private static void PreApplyOverclock(object processor, object value)
+        {
+            ref var overclock = ref overclockMultiplierField(processor);
+            var (before, after) = (overclock, (float)value);
+            if (before == after || processorProcessGetter(processor) is not { } process)
+                return;
+
+            // Reads the new overclock from the processor.
+            overclock = after;
+            processNotifyOverclockChangeMethod(process, before);
+        }
+
         #endregion
 
         #region ITab Patches
 
-        private static void SyncedPasteProcesses(ThingComp comp, List<(Def, int)> clipboard)
+        // Rather than using the processes themselves, grab a list of what the mod pastes of them.
+        private static List<(Def, BillRepeatModeDef, int, QualityCategory)> CopiedProcesses(IList processes, Func<object, QualityCategory> quality)
+            => processes.Cast<object>()
+                .Select(process => (processDefField(process), processRepeatModeField(process), processTargetCountField(process), quality(process)))
+                .ToList();
+
+        private static void SyncedPasteProcesses(ThingComp comp, List<(Def, BillRepeatModeDef, int, QualityCategory)> clipboard)
         {
             // Just in case
             if (clipboard.Empty())
@@ -412,8 +500,8 @@ namespace Multiplayer.Compat
             processes.Clear();
 
             // Add all the pasted processes.
-            foreach (var (process, targetCount) in clipboard) 
-                processStackAddProcessMethod(processStack, process, comp.parent, targetCount);
+            foreach (var (process, repeatMode, targetCount, quality) in clipboard)
+                processStackAddProcessMethod(processStack, process, comp.parent, repeatMode, targetCount, quality);
 
             // Probably not needed since the list is cleared? But
             // do the same as the mod and reset the progress to 0.
@@ -442,9 +530,7 @@ namespace Multiplayer.Compat
             if (clipboard[thing.def] is not IList processes || processes.Count == 0)
                 return false;
 
-            // Rather than using the processes themselves, grab a list of their defs and target count
-            var list = processes.Cast<object>().Select(process => (processDefField(process), processTargetCountField(process))).ToList();
-            SyncedPasteProcesses(comp, list);
+            SyncedPasteProcesses(comp, CopiedProcesses(processes, process => processQualityToOutputField(process)));
 
             return false;
         }
@@ -460,7 +546,8 @@ namespace Multiplayer.Compat
 
             if (targetCount == -1)
             {
-                processTargetCountField(process) = 0;
+                processRepeatModeField(process) = BillRepeatModeDefOf.RepeatCount;
+                processCountField(process) = 0;
                 targetCount = 1;
             }
             else if (targetCount > -1)
@@ -612,8 +699,18 @@ namespace Multiplayer.Compat
 
                 var id = sync.Read<string>();
                 process = GetProcessById(list, id);
+                // A paste replaces the list, but a process that has started goes on without being in it.
+                if (process == null && processStackCurrentProcessField(stack) is { } current && processIdField(current) == id)
+                {
+                    process = current;
+                }
+
+                // Not an error: the button that cancels a process resets it and then deletes it, and after the first
+                // command such a process is gone. Another player can also have deleted it just before.
                 if (process == null)
-                    Log.Error($"MPCompat :: Could not find the correct process. Comp={comp}, id={id}");
+                {
+                    Log.Warning($"MPCompat :: Could not find the correct process. Comp={comp}, id={id}");
+                }
             }
         }
 

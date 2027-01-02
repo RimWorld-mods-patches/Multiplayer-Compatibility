@@ -49,7 +49,7 @@ public static partial class Actions
     {
         RequireSynchronized("Spawning must be synchronized");
         Require((name != null) && !Named.ids.ContainsKey(name), $"{name} already exists");
-        LastBillSearch.Clear();
+        ForgetBillSearches();
         var center = NamedThing(near);
         Require(center is { Spawned: true }, $"{near} is not spawned");
         var map = center.Map;
@@ -149,7 +149,7 @@ public static partial class Actions
     public static void DestroyNamed(string[] names, bool ifPresent, string[] defs, string[] carriers)
     {
         RequireSynchronized("Destroying must be synchronized");
-        LastBillSearch.Clear();
+        ForgetBillSearches();
         var destroyed = new List<string>();
         foreach (var name in names)
         {

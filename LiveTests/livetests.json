@@ -1,11 +1,11 @@
 {
   "name": "Multiplayer Compatibility",
-  "issues": "RimWorld-mods-patches/Multiplayer-Compatibility",
+  "issues": "RimOPS/Multiplayer-Compatibility",
   "mods": [
     { "packageId": "rwmt.multiplayercompatibility", "name": "Multiplayer Compatibility", "source": "self" },
     {
       "packageId": "rwmt.multiplayer", "name": "Multiplayer", "embed": true,
-      "release": "RimWorld-mods-patches/Multiplayer@integration-latest", "asset": "Multiplayer-mod-*.zip"
+      "release": "RimOPS/Multiplayer@integration-latest", "asset": "Multiplayer-mod-*.zip"
     }
   ]
 }

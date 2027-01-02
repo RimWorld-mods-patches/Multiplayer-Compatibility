@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-304: nice to have with the next update of this suite: wait and pause in one request
+// (RunAndStopAsync). Don't run the suite only for this.
 /// <summary>
 /// Trading Spot and Trade Ships Drop Spot allow one spot per map: a new spot's constructor destroys the old one. The
 /// constructor runs when a colonist finishes the frame, in the game tick on both peers, but looks for the old spot on
@@ -96,6 +98,7 @@ internal sealed class OneSpotPerMapSuite : CompatSuite
         {
             var made = await host.RequestAsync("new map", "map_created", new JsonObject { ["name"] = MapB }, ct, 180);
             _mapB = (int)made["id"]!;
+            await BothHaveAsync(180);
         }
 
         await host.RequestAsync("remove buildings", "buildings_removed", new JsonObject { ["def"] = def }, ct);
@@ -105,6 +108,8 @@ internal sealed class OneSpotPerMapSuite : CompatSuite
             await ViewAsync(client, map);
             await WaitPair(p => p.All(v => ((int?)v["current_map"] == _mapB) == (map != null)));
             await host.RequestAsync("spawn", "spawned", new JsonObject { ["name"] = name, ["def"] = def, ["map"] = map }, ct);
+            // The next turn has the client look at the other map, which must not happen before its game has this spot.
+            await BothHaveAsync();
         }
 
         var pair = await WaitInspect(i => Spawned(i, onA) && Spawned(i, onB), [def]);
@@ -129,6 +134,7 @@ internal sealed class OneSpotPerMapSuite : CompatSuite
         try
         {
             var deadline = DateTime.UtcNow.AddSeconds(120);
+            var looks = new Looks();
             while (Spawned(await host.RequestAsync("inspect", "inspected", new JsonObject(), ct), frame))
             {
                 if (DateTime.UtcNow >= deadline)
@@ -136,7 +142,7 @@ internal sealed class OneSpotPerMapSuite : CompatSuite
                     throw new CaseFailure($"No colonist finished {frame} in 120 s");
                 }
 
-                await Task.Delay(500, ct);
+                await looks.NextAsync(ct);
             }
         }
         finally

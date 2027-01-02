@@ -20,6 +20,15 @@ public class TradingSpot
 
     private static Type _spotType;
 
+    private static Type _modType;
+    private static AccessTools.FieldRef<object, object> _modSettings;
+    private static AccessTools.FieldRef<object, bool> _visitorsGoToTradeSpot;
+    private static AccessTools.FieldRef<object, bool> _requiresWorkToPlace;
+    private static object _settings;
+    private static Action _applyWorkSetting;
+    private static ThingDef _spotDef;
+    private static StatModifier _workToBuild;
+
     public TradingSpot(ModContentPack mod)
     {
         // The mod keeps one spot per map: a new spot's constructor destroys the old one on Find.CurrentMap, the map
@@ -33,6 +42,59 @@ public class TradingSpot
         // returns at once for any other.
         MpCompat.harmony.Patch(AccessTools.DeclaredMethod(typeof(Building), nameof(Building.SpawnSetup)),
             postfix: new HarmonyMethod(typeof(TradingSpot), nameof(ReplaceSpotOnOwnMap)));
+
+        // Both settings are read from each player's own file: one in the spot's tick, the other through the work to
+        // build in the spot's def.
+        _modType = AccessTools.TypeByName("TradingSpot.SettingsController");
+        var settings = AccessTools.TypeByName("TradingSpot.Settings");
+        _modSettings = AccessTools.FieldRefAccess<object>(_modType, "settings");
+        _visitorsGoToTradeSpot = AccessTools.FieldRefAccess<bool>(settings, "VisitorsGoToTradeSpot");
+        _requiresWorkToPlace = AccessTools.FieldRefAccess<bool>(settings, "RequiresWorkToPlace");
+        SyncedModSettings.Register(mod, _modType,
+        [
+            new SyncedModSettings.Setting<bool>("VisitorsGoToTradeSpot",
+                () => ref _visitorsGoToTradeSpot(ModSettings())),
+            new SyncedModSettings.Setting<bool>("RequiresWorkToPlace", () => ref _requiresWorkToPlace(ModSettings())),
+        ], installedChanged: ApplyWorkSetting);
+    }
+
+    // Looked up on first use: the mod may load after compat.
+    private static object ModSettings()
+    {
+        return _settings ??= _modSettings(LoadedModManager.GetMod(_modType));
+    }
+
+    // The mod writes the setting into the spot's def itself, but only at startup, on load and as its settings window
+    // closes.
+    private static void ApplyWorkSetting()
+    {
+        if (_applyWorkSetting == null)
+        {
+            _applyWorkSetting = AccessTools.MethodDelegate<Action>(
+                AccessTools.DeclaredMethod(ModSettings().GetType(), "ApplyWorkSetting"), ModSettings());
+            _spotDef = DefDatabase<ThingDef>.GetNamed(SpotDefName);
+            _workToBuild = _spotDef.statBases.First(s => s.stat == StatDefOf.WorkToBuild);
+        }
+
+        var before = _workToBuild.value;
+        _applyWorkSetting();
+        // Null while a game loads.
+        var maps = Current.Game?.Maps;
+        if (_workToBuild.value == before || maps == null)
+        {
+            return;
+        }
+
+        // The game takes this stat for one that never changes and keeps the first number it gets for each building for
+        // good: a spot that stands already would keep its old work after a change, or another colony's.
+        for (var i = 0; i < maps.Count; i++)
+        {
+            var spots = maps[i].listerThings.ThingsOfDef(_spotDef);
+            for (var j = 0; j < spots.Count; j++)
+            {
+                StatDefOf.WorkToBuild.Worker.ClearCacheForThing(spots[j]);
+            }
+        }
     }
 
     // A constructor runs inside the tick or a command, where each player views their own map, and when a game

@@ -5,11 +5,16 @@ description: Run Multiplayer Compatibility's live-test suites (a host and a clie
 
 # Run the live tests against the right Multiplayer
 
-The runner carries a Multiplayer build: the one `LiveTests/livetests.json` pins, the fork's `integration-latest`
-release. In a development environment, prefer the developer's own Multiplayer checkout. A compat fix is often tested
-together with a Multiplayer change that is not released yet, and a run against the release then tests the wrong thing.
+Without another choice, a build uses the Multiplayer that `LiveTests/livetests.json` pins: the fork's
+`integration-latest` release. In a development environment, prefer the developer's own Multiplayer checkout. A compat
+fix is often tested together with a Multiplayer change that is not released yet, and a run against the release then
+tests the wrong thing.
 
 `LiveTests/README.md` has the commands and options; this skill adds which Multiplayer to use and when to build it.
+
+**Don't change `LiveTests/COMPAT-COVERAGE.md` in the pull request of a suite or a fix.** It is a snapshot of the last run
+of all suites, and changes only with a full run for a release. The ongoing coverage is in the Multica document "Live-test
+coverage: Multiplayer-Compatibility".
 
 ## 1. Choose the Multiplayer
 
@@ -30,33 +35,43 @@ Source`). Otherwise build it the way that checkout's own notes and skills say. D
 
 ## 3. Build the runner and run
 
-The test mod compiles against Multiplayer's internals, so the local Multiplayer goes into both the runner's build and
-the run. With a local `dotnet`, build compat, then follow the README's "To test against a Multiplayer you patched
-locally":
+The test mod compiles against Multiplayer's internals, so a run has to load the same Multiplayer that the build used.
+The target `Dev` sees to that: it builds compat, the runner and the test mod, and puts them into
+`artifacts/livetests/dev` together with a copy of that Multiplayer. `<system>` is the computer that runs the games:
+`win-x64`, `osx-arm64` (a Mac with Apple silicon) or `osx-x64` (a Mac with Intel).
 
 ```sh
-dotnet msbuild LiveTests/livetests.proj -t:Build -p:LiveTestsMods=<checkout>
-dotnet artifacts/livetests/runner/multiplayer-compat-livetests.dll --suite <suite> --mod "$PWD" \
-  --mod <checkout> --test-mod artifacts/livetests/testmod
+docker run --rm -v "$PWD:/src" -w /src -v "<checkout>:/mp:ro" -v rimworld-nuget:/root/.nuget/packages \
+  -v rimworld-livetests-cache:/root/.cache/rimworld-livetests mcr.microsoft.com/dotnet/sdk:10.0 \
+  dotnet msbuild LiveTests/livetests.proj -t:Dev -p:LiveTestsRuntime=<system> -p:LiveTestsMods=/mp
 ```
 
-Without a local `dotnet`, build in a .NET SDK container instead, and run the native runner it writes for this machine.
-`Bundle` copies every file of each folder it embeds, so give it packaged mods, not the checkout with its `.git` and
-`Source`: compat as `release-integration.yml` packages it (`About`, `Assemblies`, `Referenced`, `Languages`), and
-Multiplayer as the checkout's own release workflow packages it. The folders are separated by `;`, quoted for the
-command line: a `,` there separates properties (MSB1006).
+In PowerShell write it on one line, with `"${PWD}:/src"`. With a local `dotnet`, the last line alone does the same, with
+`-p:LiveTestsMods=<checkout>`. The checkout can be a whole one or a packaged folder: only what the game loads is copied,
+so not its `.git`, `Source` or other builds.
+
+Then start it with all three folders of that build:
 
 ```sh
-dotnet msbuild LiveTests/livetests.proj -t:Bundle '-p:LiveTestsMods="<packaged compat>;<packaged Multiplayer>"' \
-  -p:LiveTestsStamp=local -p:LiveTestsOutput=<folder>
+D=artifacts/livetests/dev
+$D/runner/multiplayer-compat-livetests --suite <suite> --test-mod $D/testmod \
+  --mod $D/Multiplayer-Compatibility --mod $D/Multiplayer
 ```
 
-`Bundle` writes a self-contained runner for Windows (`…-windows.exe`) and for both kinds of Mac (`…-macos-*.zip`, a zip
-only to keep the executable bit). Run it with `--suite <suite>`; its bundle already holds compat and Multiplayer.
+The README has the same start for PowerShell. Don't build again while a run from this folder is going, as the games use
+its files.
 
-With the pinned release, leave the local Multiplayer out of `LiveTestsMods` and drop `--mod <checkout>`.
+With the pinned release, leave out `LiveTestsMods` (and the `/mp` volume). The start stays the same: `dev/Multiplayer`
+is then a copy of the release.
+
+Build the bundle (`-t:Bundle`, see the README) only when somebody else will run it, or to test the package itself. It
+takes longer, as it makes runners for all three systems.
 
 ## 4. Report which Multiplayer was used
 
-The report's `sources` line only says `--mod folder` for a local Multiplayer. Next to the result, give the checkout's
-path, branch, commit and whether it had uncommitted changes, or say that the run used the pinned release.
+For a checkout, the report's `sources` line only says `--mod folder`. Next to the result, give the checkout's path,
+branch, commit and whether it had uncommitted changes. For the pinned release the line names the release and its
+SHA-256: give those.
+
+If the report warns that the test mod was compiled against another Multiplayer, the folders are not from the same build.
+Don't use that result: start again with the three folders in `dev`.

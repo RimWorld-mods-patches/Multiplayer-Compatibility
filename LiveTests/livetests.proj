@@ -6,14 +6,15 @@
       dotnet msbuild LiveTests/livetests.proj -t:Bundle -p:LiveTestsMods=<packaged compat folder>
         -p:LiveTestsStamp=<version> -p:LiveTestsOutput=<folder>
 
-    and a runner for your own build with -t:Build. To update the harness, change the commit (and version) below, and
-    copy livetests-wrapper.targets from the harness's wrapper/ folder if it changed. livetests.json pins the Multiplayer
-    build the suites run against; -p:LiveTestsMods=<folder> replaces it with a local one.
+    and a runner for your own build with -t:Dev -p:LiveTestsRuntime=<system>. To update the harness, change the commit
+    (and version) below, and copy livetests-wrapper.targets from the harness's wrapper/ folder if it changed.
+    livetests.json pins the Multiplayer build the suites run against; -p:LiveTestsMods=<folder> replaces it with a local
+    one.
   -->
   <PropertyGroup>
-    <LiveTestsHarnessRepository>https://github.com/RimWorld-mods-patches/rimworld-livetests.git</LiveTestsHarnessRepository>
+    <LiveTestsHarnessRepository>https://github.com/RimOPS/rimworld-livetests.git</LiveTestsHarnessRepository>
     <LiveTestsHarnessVersion>0.1.0</LiveTestsHarnessVersion>
-    <LiveTestsHarnessCommit>5c413aa43afa5e05c529fd50723e7a17a226fcbb</LiveTestsHarnessCommit>
+    <LiveTestsHarnessCommit>58839f82ecd66a78c370e9c8b6b01c88536b861f</LiveTestsHarnessCommit>
 
     <LiveTestsModules>multiplayer</LiveTestsModules>
     <LiveTestsExecutable>multiplayer-compat-livetests</LiveTestsExecutable>
@@ -21,4 +22,71 @@
     <LiveTestsArtifacts>$(MSBuildThisFileDirectory)../artifacts/livetests</LiveTestsArtifacts>
   </PropertyGroup>
   <Import Project="livetests-wrapper.targets" />
+
+  <!--
+    Everything a run during development needs, for one system and unpacked: compat, the runner with its own .NET, the test
+    mod, and a copy of the Multiplayer build it was compiled against. The folder is deleted first, so after a failed build
+    there is nothing left to run by mistake.
+  -->
+  <Target Name="Dev">
+    <PropertyGroup>
+      <Artifacts>$([MSBuild]::NormalizeDirectory('$(LiveTestsArtifacts)'))</Artifacts>
+      <DevDir>$(Artifacts)dev/</DevDir>
+      <CompatRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)..'))</CompatRoot>
+      <MultiplayerFolderFile>$(Artifacts)work/multiplayer-folder.txt</MultiplayerFolderFile>
+      <Dotnet Condition="'$(DOTNET_HOST_PATH)' != ''">"$(DOTNET_HOST_PATH)"</Dotnet>
+      <Dotnet Condition="'$(DOTNET_HOST_PATH)' == ''">dotnet</Dotnet>
+      <!-- The runner's version in the report. -->
+      <DevStamp>$(LiveTestsStamp)</DevStamp>
+      <DevStamp Condition="'$(DevStamp)' == ''">dev</DevStamp>
+    </PropertyGroup>
+    <RemoveDir Directories="$(DevDir)" />
+    <Error Condition="'$(LiveTestsRuntime)' == ''"
+           Text="Say which system the runner is for: -p:LiveTestsRuntime=win-x64, osx-arm64 or osx-x64." />
+    <Error Condition="'$(MultiplayerAssemblies)' != ''"
+           Text="Give the whole Multiplayer folder with LiveTestsMods, not MultiplayerAssemblies: the run loads all of it." />
+    <!-- The harness writes it again; the one of an earlier build must not decide which Multiplayer is copied. -->
+    <Delete Files="$(MultiplayerFolderFile)" />
+
+    <Exec Command="$(Dotnet) build Multiplayer_Compat.sln --configuration Release" WorkingDirectory="$(CompatRoot)" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Build" />
+
+    <ReadLinesFromFile File="$(MultiplayerFolderFile)">
+      <Output TaskParameter="Lines" PropertyName="MultiplayerFolder" />
+    </ReadLinesFromFile>
+    <Error Condition="'$(MultiplayerFolder)' == '' or !Exists('$(MultiplayerFolder)/About/About.xml')"
+           Text="The build did not say which Multiplayer the test mod was compiled against ('$(MultiplayerFolder)')." />
+    <!--
+      The folder can be a whole checkout, with .git, Source, worktrees and old builds in it. So this names what RimWorld
+      loads from a mod instead of what to leave out; a folder that isn't there adds nothing. Git's own files can be
+      read-only, and copying those into a folder mounted from Windows fails.
+    -->
+    <ItemGroup>
+      <ModFolder Include="About;1.7;Common;Assemblies;AssetBundles;Defs;Languages;Patches;Sounds;Textures" />
+      <MultiplayerFile Include="$(MultiplayerFolder)/%(ModFolder.Identity)/**/*" Folder="%(ModFolder.Identity)/"
+                       Exclude="$(MultiplayerFolder)/Languages/.git;$(MultiplayerFolder)/Languages/.git/**/*" />
+      <MultiplayerFile Include="$(MultiplayerFolder)/LoadFolders.xml" Condition="Exists('$(MultiplayerFolder)/LoadFolders.xml')" />
+      <!-- Only in a downloaded release: says which one it is, for the report. -->
+      <MultiplayerFile Include="$(MultiplayerFolder)/livetests-source.json" Condition="Exists('$(MultiplayerFolder)/livetests-source.json')" />
+      <TestModFile Include="$(Artifacts)testmod/**/*" />
+      <CompatFile Include="$(CompatRoot)About/**/*" Folder="About/" />
+      <CompatFile Include="$(CompatRoot)Assemblies/**/*" Folder="Assemblies/" />
+      <CompatFile Include="$(CompatRoot)Referenced/**/*" Folder="Referenced/" />
+      <CompatFile Include="$(CompatRoot)Languages/**/*" Folder="Languages/" />
+    </ItemGroup>
+    <Copy SourceFiles="@(TestModFile)" DestinationFiles="@(TestModFile->'$(DevDir)testmod/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Copy SourceFiles="@(MultiplayerFile)"
+          DestinationFiles="@(MultiplayerFile->'$(DevDir)Multiplayer/%(Folder)%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Copy SourceFiles="@(CompatFile)"
+          DestinationFiles="@(CompatFile->'$(DevDir)Multiplayer-Compatibility/%(Folder)%(RecursiveDir)%(Filename)%(Extension)')" />
+    <!-- Last, so that no runner is there unless all the rest is. -->
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="PublishDevRunner" Properties="DevDir=$(DevDir);DevArtifacts=$(Artifacts);DevDotnet=$(Dotnet);DevStamp=$(DevStamp)" />
+    <Message Importance="high" Text="Ready to run: $(DevDir)" />
+  </Target>
+
+  <!-- As the harness's Bundle publishes it, but without the mods inside, in many files and not trimmed. -->
+  <Target Name="PublishDevRunner" DependsOnTargets="Harness">
+    <Exec Command="$(DevDotnet) publish src/Runner/Runner.csproj --configuration Release --artifacts-path &quot;$(DevArtifacts)build&quot; -p:LiveTestsCasePack=&quot;$([System.IO.Path]::GetFullPath('$(LiveTestsCasePack)'))&quot; -p:LiveTestsModules=&quot;$(LiveTestsModules)&quot; -p:LiveTestsManifest=&quot;$([System.IO.Path]::GetFullPath('$(LiveTestsManifest)'))&quot; -p:LiveTestsExecutable=&quot;$(LiveTestsExecutable)&quot; --runtime $(LiveTestsRuntime) --self-contained -p:DebugType=none -p:InformationalVersion=$(DevStamp) -o &quot;$(DevDir)runner&quot;"
+          WorkingDirectory="$(HarnessRoot)" />
+  </Target>
 </Project>

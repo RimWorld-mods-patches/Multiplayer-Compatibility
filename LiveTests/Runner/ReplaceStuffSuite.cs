@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-307: nice to have with the next update of this suite: wait and pause in one request
+// (RunAndStopAsync). Don't run the suite only for this.
 /// <summary>
 /// Replace Stuff: the replace designator's chosen stuff, blueprints over fog and rock, bridge cancels, and settings
 /// carried over to a replacement. Compat sends the replace designator's stuff with each designation, as Multiplayer
@@ -128,6 +130,7 @@ internal sealed class ReplaceStuffSuite : CompatSuite
         await DropMaterialsAsync("steel", "Steel", RoomWall);
         // Near the steel, outside the room: a colonist made inside it could not get out.
         await OnlyBuilderAsync(Builder, "steel");
+        await BothHaveAsync();
         var before = await WaitPeersAsync(null, RoomReads, r => ReadValue(r, Lamp, "room.PsychologicallyOutdoors") == "False");
         string[] frames = ["Wall_ReplaceStuff"];
         // Earlier cases may have left replace frames of their own.

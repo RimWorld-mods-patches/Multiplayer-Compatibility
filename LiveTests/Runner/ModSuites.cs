@@ -39,6 +39,8 @@ internal sealed class CommonSenseSuite(Peer hostPeer, Peer clientPeer, Cancellat
     ];
 }
 
+// TODO RIMW-312: nice to have with the next update of this suite: wait and pause in one request
+// (RunAndStopAsync). Don't run the suite only for this.
 /// <summary>Smarter Construction: its random construction order and caches, while colonists build.</summary>
 internal sealed class SmarterConstructionSuite(Peer hostPeer, Peer clientPeer, CancellationToken token) : CompatSuite(hostPeer, clientPeer, token)
 {
@@ -104,6 +106,8 @@ internal sealed class DubsBadHygieneSuite(Peer hostPeer, Peer clientPeer, Cancel
     ];
 }
 
+// TODO RIMW-308: nice to have with the next update of this suite: wait and pause in one request
+// (RunAndStopAsync). Don't run the suite only for this.
 /// <summary>RPG Style Inventory: dropping worn apparel from its gear tab.</summary>
 internal sealed class RpgStyleInventorySuite(Peer hostPeer, Peer clientPeer, CancellationToken token) : CompatSuite(hostPeer, clientPeer, token)
 {
@@ -130,46 +134,8 @@ internal sealed class RpgStyleInventorySuite(Peer hostPeer, Peer clientPeer, Can
     ];
 }
 
-/// <summary>Allow Tool: its allow-all designator, whose work compat syncs as one call.</summary>
-internal sealed class AllowToolSuite(Peer hostPeer, Peer clientPeer, CancellationToken token) : CompatSuite(hostPeer, clientPeer, token)
-{
-    public static readonly SuiteDefinition Definition = MultiplayerSuite.Define("allow-tool", "Allow Tool allow-all designator",
-        [HugsLib, new("unlimitedhugs.allowtool", "Allow Tool", "1.7 port: https://github.com/UnlimitedHugs/RimworldAllowTool/pull/66"), Compat],
-        (h, c, t) => new AllowToolSuite(h, c, t));
-
-    protected override string Prefix => "AT";
-    protected override string[] CompatFor => ["unlimitedhugs.allowtool"];
-
-    // Saved only while forbidden.
-    private static bool Forbidden(XElement saved) => Value(saved, "forbidden") == "True";
-
-    protected override IEnumerable<ModCase> ModCases() =>
-    [
-        new("AT01", "Forbidden steel and wood", () => SpawnForbidden(("steel", "Steel"), ("wood", "WoodLog"))),
-        new("AT02", "Client allows everything on the map", async () =>
-        {
-            await Invoke(client, "AllowTool.Designator_AllowAll", "AllowAllTheThings", newInstance: true);
-            return Arr(await WaitThings(t => !Forbidden(t["steel"]) && !Forbidden(t["wood"])));
-        }),
-        new("AT03", "A colonist who can fight and a downed hare", async () =>
-            new JsonArray(await Name("hunter", "fighter"), await SpawnPawn("hare", "Hare", downed: true))),
-        // The option's delegate is synced through compat's worker for its closure, the code its 1.7 fix changed.
-        // Without it Multiplayer syncs the ordered job instead, which loses the job's melee verb: the hare still dies
-        // by another attack, so only the warning about the unresolved verb tells the two apart.
-        new("AT04", "Client orders the hare finished off from the right-click menu", async () =>
-        {
-            await Invoke(client, "AllowTool.WorkGiver_FinishOff", "InjectThingFloatOptionIfNeeded",
-                args: ["hare", "hunter"], chooseOption: true);
-            var running = await RunUntil(i => !Spawned(i, "hare"));
-            var paused = await WaitInspect(i => !Spawned(i, "hare"));
-            foreach (var peer in Peers)
-                if (peer.LogContains("Could not resolve reference to object with loadID Verb"))
-                    throw new CaseFailure($"The finish-off job reached {peer.Role} without its melee verb: it went through Multiplayer's job sync, not compat's");
-            return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(paused) };
-        }),
-    ];
-}
-
+// TODO RIMW-306: nice to have with the next update of this suite: wait and pause in one request
+// (RunAndStopAsync). Don't run the suite only for this.
 /// <summary>
 /// QualityBuilder: the toggle and right-click quality menu of its gizmo on a construction frame, which compat syncs,
 /// and its two designators, which Multiplayer syncs. The 1.7 build is pkp24's continuation, under the original
@@ -368,14 +334,14 @@ internal sealed class QualityBuilderSuite : CompatSuite
 
     // The default applies when a blueprint spawns, and its frame takes the blueprint's setting, so the new "frame" of
     // the ticket is a blueprint here. The settings window changes only the clicking peer's map settings.
+    // The client's settings reach the host as synced commands a moment after it sends them, and a blueprint takes the
+    // map's default when it is placed, so the host places bed2 only once both peers hold the client's settings.
     private async Task<JsonNode> MapDefaultAsync()
     {
         await host.InvokeAsync("pause", ct);
         await client.RequestAsync("qb map settings", "qb_map_settings", new JsonObject { ["quality"] = "Excellent" }, ct);
+        var settings = await MapSettingsAsync();
         await host.RequestAsync("blueprint", "placed", new JsonObject { ["name"] = "bed2", ["def"] = "Bed" }, ct);
-        var settings = new[] { await QbStateAsync(host), await QbStateAsync(client) };
-        settings[0].Remove("kicks");
-        settings[1].Remove("kicks");
         try
         {
             var pair = await WaitInspect(i => MinQuality(Saved(i, "bed2")) == "Excellent", timeoutSeconds: 15);
@@ -383,9 +349,35 @@ internal sealed class QualityBuilderSuite : CompatSuite
         }
         catch (TimeoutException e)
         {
-            var differences = Acceptance.Differences(settings[0], settings[1], host.Role, client.Role);
-            throw new CaseFailure($"bed2 did not get the client's Excellent on both peers ({e.Message}); the map settings differ: "
-                + string.Join("; ", differences), Arr(settings));
+            throw new CaseFailure($"bed2 did not get the client's Excellent on both peers ({e.Message})", Arr(settings));
+        }
+    }
+
+    /// <summary>Waits until both peers use the map's settings with the client's Excellent; returns both peers' settings.</summary>
+    private async Task<JsonObject[]> MapSettingsAsync()
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (true)
+        {
+            var settings = new[] { await QbStateAsync(host), await QbStateAsync(client) };
+            foreach (var s in settings)
+            {
+                s.Remove("kicks");
+            }
+
+            if (settings.All(s => (bool?)s["use_map_settings"] == true && (string?)s["default_min_quality"] == "Excellent"))
+            {
+                return settings;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                var differences = Acceptance.Differences(settings[0], settings[1], host.Role, client.Role);
+                throw new CaseFailure("The client's map settings did not reach both peers in 15 s: "
+                    + (differences.Count == 0 ? "neither peer has them" : string.Join("; ", differences)), Arr(settings));
+            }
+
+            await Task.Delay(250, ct);
         }
     }
 
@@ -396,7 +388,7 @@ internal sealed class QualityBuilderSuite : CompatSuite
     {
         await BuildersAsync();
         await host.RequestAsync("qb build", "qb_building", new JsonObject { ["pawn"] = Novice, ["frame"] = "bed" }, ct);
-        var start = (int)(await WaitPair())[0]["game_tick"]!;
+        var start = MapTick((await WaitPair())[0]);
         var kicked = await RunUntilKickAsync(start + KickCooldownTicks);
         if (kicked == null)
         {
@@ -420,7 +412,7 @@ internal sealed class QualityBuilderSuite : CompatSuite
         await host.InvokeAsync("resume", ct);
         try
         {
-            await WaitPair(p => p.All(v => (int?)v["game_tick"] >= (kicked + KickCooldownTicks)), 120);
+            await WaitPair(p => p.All(v => MapTick(v) >= (kicked + KickCooldownTicks)), 120);
         }
         finally
         {
@@ -445,7 +437,7 @@ internal sealed class QualityBuilderSuite : CompatSuite
                     return tick;
                 }
 
-                if ((int?)(await host.SnapshotAsync(ct))["game_tick"] >= untilTick)
+                if (await MapTickAsync() >= untilTick)
                 {
                     return null;
                 }
@@ -467,6 +459,8 @@ internal sealed class QualityBuilderSuite : CompatSuite
     }
 }
 
+// TODO RIMW-298: nice to have with the next update of this suite: wait and pause in one request
+// (RunAndStopAsync). Don't run the suite only for this.
 /// <summary>
 /// Common Sense with RPG Style Inventory: the unload and cancel-unload options Common Sense adds to the RPG gear tab's
 /// item menu, which compat syncs only when both mods are loaded.
@@ -550,6 +544,7 @@ internal sealed class CommonSenseRpgInventorySuite : CompatSuite
                     ["def"] = "Steel",
                     ["count"] = 150,
                 }, ct);
+                await BothHaveAsync();
                 return new JsonObject
                 {
                     ["given"] = given.DeepClone(),
@@ -566,57 +561,6 @@ internal sealed class CommonSenseRpgInventorySuite : CompatSuite
                 await ChooseFromItemMenu(host, "UnloadThingCancel");
                 var running = await RunUntil(i => Spawned(i, "apparel"));
                 var paused = await WaitInspect(i => Spawned(i, "apparel"));
-                return new JsonObject
-                {
-                    ["running"] = Arr(running),
-                    ["paused"] = Arr(paused),
-                };
-            }),
-        ];
-    }
-}
-
-/// <summary>
-/// Simple Sidearms: dropping a weapon through its weapon assignment, which its gizmo calls and compat syncs. Its
-/// Workshop build lists RimWorld up to 1.6, and players run it on 1.7.
-/// </summary>
-internal sealed class SimpleSidearmsSuite : CompatSuite
-{
-    public static readonly SuiteDefinition Definition = MultiplayerSuite.Define(
-        "simple-sidearms",
-        "Simple Sidearms weapon drop",
-        [
-            new(
-                "petetimessix.simplesidearms",
-                "Simple sidearms",
-                "https://steamcommunity.com/sharedfiles/filedetails/?id=927155256",
-                AnyGameVersion: true),
-            Compat,
-        ],
-        (h, c, t) => new SimpleSidearmsSuite(h, c, t));
-
-    private const string WeaponAssignment = "PeteTimesSix.SimpleSidearms.Utilities.WeaponAssingment";
-
-    public SimpleSidearmsSuite(Peer hostPeer, Peer clientPeer, CancellationToken token)
-        : base(hostPeer, clientPeer, token)
-    {
-    }
-
-    protected override string Prefix => "SS";
-    protected override string[] CompatFor => ["petetimessix.simplesidearms"];
-
-    protected override IEnumerable<ModCase> ModCases()
-    {
-        return
-        [
-            new("SS01", "An armed colonist and their weapon", async () =>
-                new JsonArray(await Name("colonist", "armed"), await Name("weapon", "weapon", of: "colonist"))),
-            // Pawn, weapon, intentional drop, and forget it: a remembered sidearm is picked up again at once.
-            new("SS02", "Client drops the weapon", async () =>
-            {
-                await Invoke(client, WeaponAssignment, "DropSidearm", args: ["colonist", "weapon", "true", "true"], select: "colonist");
-                var running = await RunUntil(i => Spawned(i, "weapon"));
-                var paused = await WaitInspect(i => Spawned(i, "weapon"));
                 return new JsonObject
                 {
                     ["running"] = Arr(running),

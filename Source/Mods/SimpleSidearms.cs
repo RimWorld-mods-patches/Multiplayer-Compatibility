@@ -1,5 +1,6 @@
 ﻿using System;
-
+using System.Collections.Generic;
+using System.Linq;
 using HarmonyLib;
 using JetBrains.Annotations;
 using Multiplayer.API;
@@ -17,6 +18,18 @@ namespace Multiplayer.Compat
         // TODO: Suggest the author to encapsulate this, would simplify things so much
         [MpCompatSyncField("SimpleSidearms.rimworld.CompSidearmMemory", "primaryWeaponMode")]
         protected static ISyncField primaryWeaponModeSyncField;
+
+        // What each player sees and hears, and what the window keeps for itself. The game goes by all other settings.
+        private static readonly HashSet<string> _personalSettings =
+        [
+            "NeedsResaving", "ActiveTab", "SettingsEverOpened", "ShowAlertsMissingSidearm", "PlaySounds", "ShowBrainscope",
+        ];
+
+        private static SyncedModSettings _syncedSettings;
+
+        // The curve that the settings window shows in a multiplayer game, and its points when it last did.
+        private static readonly SimpleCurve _windowCurve = [];
+        private static CurvePoint[] _windowCurveShown = [];
 
         public SimpleSidearmsCompat(ModContentPack mod)
         {
@@ -70,7 +83,103 @@ namespace Multiplayer.Compat
                 // When dropping a weapon, it'll cause the pawn to about preferences towards them.
                 PatchingUtilities.PatchCancelInInterface("PeteTimesSix.SimpleSidearms.Intercepts.ITab_Pawn_Gear_InterfaceDrop_Prefix:InterfaceDrop");
             }
+
+            RegisterSettings(mod);
         }
+
+        #region Settings
+
+        // Fights, weapon choices, pickups and new pawns' sidearms all follow the settings, in the tick.
+        private static void RegisterSettings(ModContentPack mod)
+        {
+            var modType = AccessTools.TypeByName("PeteTimesSix.SimpleSidearms.SimpleSidearms");
+            var settingsType = AccessTools.TypeByName("PeteTimesSix.SimpleSidearms.SimpleSidearms_Settings");
+            var instance = AccessTools.StaticFieldRefAccess<object>(AccessTools.DeclaredField(modType, "<Settings>k__BackingField"));
+            var settings = AccessTools.GetDeclaredFields(settingsType)
+                .Where(f => f.IsPublic && !f.IsStatic && !_personalSettings.Contains(f.Name))
+                .Select(f => MakeSetting(settingsType, f.Name, f.FieldType, instance))
+                .ToArray();
+
+            // Lists of the weapons that the limits allow, which only the window shows. It makes them again when they are null.
+            var weaponLists = new[] { "LimitModeSingle_Match_Cache", "LimitModeSingleMelee_Match_Cache", "LimitModeSingleRanged_Match_Cache" }
+                .Select(n => AccessTools.FieldRefAccess<HashSet<ThingDef>>(settingsType, n))
+                .ToArray();
+            _syncedSettings = SyncedModSettings.Register(mod, modType, settings, installedChanged: () =>
+            {
+                foreach (var list in weaponLists)
+                {
+                    list(instance()) = null;
+                }
+
+                // Runs on leaving the game too: a change left in the window's curve must not reach the next game.
+                if (!_syncedSettings.IsActive)
+                {
+                    _windowCurve.SetPoints([]);
+                    _windowCurveShown = [];
+                }
+            });
+        }
+
+        private static SyncedModSettings.Setting MakeSetting(Type settingsType, string name, Type type,
+            AccessTools.FieldRef<object> instance)
+        {
+            if (type == typeof(bool))
+            {
+                var field = AccessTools.FieldRefAccess<bool>(settingsType, name);
+                return new SyncedModSettings.Setting<bool>(name, () => ref field(instance()));
+            }
+
+            if (type == typeof(float))
+            {
+                var field = AccessTools.FieldRefAccess<float>(settingsType, name);
+                return new SyncedModSettings.Setting<float>(name, () => ref field(instance()));
+            }
+
+            if (type == typeof(int) || type.IsEnum)
+            {
+                var field = AccessTools.FieldRefAccess<int>(settingsType, name);
+                return new SyncedModSettings.Setting<int>(name, () => ref field(instance()));
+            }
+
+            if (type == typeof(HashSet<ThingDef>))
+            {
+                var field = AccessTools.FieldRefAccess<HashSet<ThingDef>>(settingsType, name);
+                return new SyncedModSettings.DefSetSetting<ThingDef>(name, () => ref field(instance()));
+            }
+
+            if (type == typeof(SimpleCurve))
+            {
+                var field = AccessTools.FieldRefAccess<SimpleCurve>(settingsType, name);
+                return new SyncedModSettings.CurveSetting(name, () => ref field(instance()));
+            }
+
+            throw new NotSupportedException($"Simple Sidearms has a setting of a new kind, {name}: {type}");
+        }
+
+        // A click on the curve opens a menu, which changes the curve it was opened for after the window was drawn. The
+        // window's own curve outlasts the draw, so its change is found in the next one, as if it was made there.
+        [MpCompatPrefix("PeteTimesSix.SimpleSidearms.UI.Verse.CurveEditorPublic", "DoCurveEditor")]
+        private static void ShowWindowCurve(ref SimpleCurve curve)
+        {
+            if (!_syncedSettings.IsActive)
+            {
+                return;
+            }
+
+            if (SyncedModSettings.CurveSetting.SamePoints(_windowCurve.Points, _windowCurveShown))
+            {
+                _windowCurve.SetPoints(curve.Points);
+            }
+            else
+            {
+                curve.SetPoints(_windowCurve.Points);
+            }
+
+            _windowCurveShown = _windowCurve.Points.ToArray();
+            curve = _windowCurve;
+        }
+
+        #endregion
 
         #region ThingDefStuffDefPair
 
@@ -146,8 +255,11 @@ namespace Multiplayer.Compat
         [MpCompatSyncMethod]
         private static void SyncInitVerbsForComp(CompEquippable comp)
         {
-            if (comp.verbTracker.verbs == null)
+            // Null if the weapon was dropped, or otherwise left the pawn, after the interface sent this.
+            if (comp != null && comp.verbTracker.verbs == null)
+            {
                 comp.verbTracker.InitVerbsFromZero();
+            }
         }
 
         #endregion

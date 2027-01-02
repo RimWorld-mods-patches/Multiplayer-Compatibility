@@ -20,6 +20,16 @@ internal static class BillSearches
         return null;
     }
 
+    /// <summary>
+    /// The worker's first search in these log lines at or after the tick that found ingredients and that the game tick
+    /// or a command ran, not a player's interface; null when there is none.
+    /// </summary>
+    public static JsonObject? First(IEnumerable<string> lines, string worker, int tick)
+    {
+        return lines.Select(Event).FirstOrDefault(e => (e != null) && ((string?)e["pawn"] == worker)
+            && ((bool?)e["interface"] != true) && ((bool?)e["result"] == true) && (Tick(e) >= tick));
+    }
+
     public static string? Pick(JsonObject search)
     {
         return (string?)search["pick"];

@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-315: nice to have with the next update of this suite: wait and pause in one request
+// (RunAndStopAsync). Don't run the suite only for this.
 /// <summary>
 /// Use Bedrolls: a drafted colonist's 'pick back up bed' button, and the owner cards' cancel options on a bed claimed by a
 /// travelling colonist and on a placed bedroll. Compat has no patch for the mod: the button starts the job straight from
@@ -113,6 +115,7 @@ internal sealed class UseBedrollsSuite : CompatSuite
         try
         {
             await GiveMinifiedAsync(Sleeper, "Bedroll");
+            await BothHaveAsync();
             var carried = await WaitPeersAsync(null, [(Sleeper, Inventory)]);
             await SetAsync(Sleeper, "needs.rest.CurLevel", "0.05");
             var state = new JsonObject { ["components"] = new JsonArray(PlacedBeds), ["jobs"] = new JsonArray(Sleeper) };

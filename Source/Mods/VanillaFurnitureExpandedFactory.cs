@@ -12,13 +12,8 @@ namespace Multiplayer.Compat
     class VanillaFurnitureExpandedFactory
     {
         /// <summary>
-        /// TEXT refer
-        /// All gyzmo are not synchronized between players. 
-        /// This applies to changing conveyor belt directions, changing any autofarmer settings, 
-        /// and the "Allow Taking" and "Allow Inserting" buttons in the Factory hopper, 
-        /// as well as changing any process in any mechanism from "Do X Times" to "Do Forever"
-        /// (all these actions must be pressed simultaneously by all players while paused to avoid desync). 
-        /// The Overclock button on any mechanism does not work in multiplayer. Otherwise, the mod works.
+        /// Syncs the buttons of the conveyors, the hopper and the autofarmer. The processes of its machines and their
+        /// overclock window are the framework's, and so is their patch: VanillaExpandedFramework.cs.
         /// </summary>
         /// <param name="mod"></param>
         public VanillaFurnitureExpandedFactory(ModContentPack mod)

@@ -17,11 +17,6 @@ internal sealed class SpoilingFirstSuite : CompatSuite
     // How long the mods answer a worker's searches with its cached pick.
     private const int CacheTicks = 600;
 
-    // Wall-clock seconds a case lets a worker reach a pick at normal speed.
-    private const int WorkSeconds = 180;
-
-    private const string Powered = "PowerComp.PowerOn";
-
     private const string Potatoes = "RawPotatoes";
 
     public static readonly SuiteDefinition Definition = MultiplayerSuite.Define(
@@ -54,10 +49,10 @@ internal sealed class SpoilingFirstSuite : CompatSuite
         [
             new("SF01",
                 "After a warm join, the butcher's next search within the cache's 600 ticks picks the same corpse on both peers",
-                ButcherAfterWarmJoinAsync),
+                () => WithOrdinaryPauseAsync(ButcherAfterWarmJoinAsync)),
             new("SF02",
                 "After a warm join, the cook's next search within the cache's 600 ticks picks the same food on both peers",
-                CookAfterWarmJoinAsync),
+                () => WithOrdinaryPauseAsync(CookAfterWarmJoinAsync)),
             new("SF03", "After the client opens the stove's right-click menu, the cook picks the same food on both peers",
                 CookAfterRightClickAsync),
             new("SF04", "A cook whose cached food is destroyed logs no error and picks the same food on both peers",
@@ -85,13 +80,13 @@ internal sealed class SpoilingFirstSuite : CompatSuite
         Func<string, string, int, float, Task<JsonObject>> spawn)
     {
         var (worker, station) = await KitchenAsync(n, bench, recipe, ingredient, spawn);
-        var first = await NextBillSearchAsync(await BillSearchCheckpointAsync(), worker, WorkSeconds);
+        var first = await NextBillSearchAsync(await BillSearchCheckpointAsync(), worker);
         RequireSamePick(first, "far " + n, "first");
         var sooner = await spawn("sooner " + n, station, 6, 0.8f);
         var join = await WarmJoinAsync();
         var step = await BillSearchCheckpointAsync();
         var ended = await host.RequestAsync("end job", "job_ended", new JsonObject { ["pawn"] = worker }, ct);
-        var next = await NextBillSearchAsync(step, worker, WorkSeconds);
+        var next = await NextBillSearchAsync(step, worker);
         var evidence = new JsonObject
         {
             ["first"] = Arr(first), ["sooner"] = sooner.DeepClone(), ["warm_join"] = join, ["ended"] = ended.DeepClone(),
@@ -122,8 +117,8 @@ internal sealed class SpoilingFirstSuite : CompatSuite
         await Select(client);
         var menuSearch = await MenuSearchAsync(menuTail, cook);
         var sooner = await SpawnRottingAsync("sooner 3", stove, 6, 0.8f, def: Potatoes);
-        var spawnTick = (int?)(await host.SnapshotAsync(ct))["game_tick"];
-        var next = await NextBillSearchAsync(await BillSearchCheckpointAsync(), cook, WorkSeconds);
+        var spawnTick = await MapTickAsync();
+        var next = await NextBillSearchAsync(await BillSearchCheckpointAsync(), cook);
         var evidence = new JsonObject
         {
             ["menu"] = menu.DeepClone(), ["menu_search"] = menuSearch.DeepClone(), ["sooner"] = sooner.DeepClone(),
@@ -149,7 +144,7 @@ internal sealed class SpoilingFirstSuite : CompatSuite
     {
         var (cook, stove) = await KitchenAsync(4, "ElectricStove", "CookMealSimple", Potatoes,
             (name, near, distance, rot) => SpawnRottingAsync(name, near, distance, rot, def: Potatoes));
-        var first = await NextBillSearchAsync(await BillSearchCheckpointAsync(), cook, WorkSeconds);
+        var first = await NextBillSearchAsync(await BillSearchCheckpointAsync(), cook);
         RequireSamePick(first, "far 4", "first");
         var offsets = Peers.ToDictionary(p => p, p => LogLength(p));
         var step = await BillSearchCheckpointAsync();
@@ -157,7 +152,7 @@ internal sealed class SpoilingFirstSuite : CompatSuite
         {
             ["names"] = new JsonArray("far 4"), ["carried_by"] = new JsonArray(cook),
         }, ct);
-        var next = await NextBillSearchAsync(step, cook, WorkSeconds);
+        var next = await NextBillSearchAsync(step, cook);
         var evidence = new JsonObject { ["first"] = Arr(first), ["destroyed"] = destroyed.DeepClone(), ["next"] = Arr(next) };
         RequireInWindow(first, next, "the first pick", evidence);
         var stale = next.Where(s => BillSearches.Pick(s) == "far 4").ToList();
@@ -240,9 +235,7 @@ internal sealed class SpoilingFirstSuite : CompatSuite
         {
             // A stove spawned while paused gets power once the game runs; unpowered, it offers its cook no job.
             await SpawnPowered((station, bench));
-            await host.InvokeAsync("resume", ct);
-            await WaitPeersAsync(null, [(station, Powered)], r => ReadValue(r, station, Powered) == "True", 60);
-            await host.InvokeAsync("pause", ct);
+            await RunAndStopAsync("powered", new JsonObject { ["thing"] = station, ["within"] = 2500 });
         }
         else
         {

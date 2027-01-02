@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace LiveTests.Runner;
 
+// TODO RIMW-323: nice to have with the next update of this suite: wait and pause in one request
+// (RunAndStopAsync). Don't run the suite only for this.
 /// <summary>
 /// The player's default mod list through a working day with the client leaving and joining again three times, at
 /// points drawn from a fixed seed: each join is a warm join, so the host saves and reloads and the client loads the join
@@ -128,14 +130,6 @@ internal sealed class WarmJoinSuite : CompatSuite
         }
 
         return evidence;
-    }
-
-    // A named thing's cell in an inspect, from its saved XML.
-    private static (int X, int Z)? Pos(JsonNode? inspected, string name)
-    {
-        var saved = (string?)inspected?["things"]?[name]?["saved"];
-        var match = saved == null ? null : System.Text.RegularExpressions.Regex.Match(saved, @"<pos>\((-?\d+), -?\d+, (-?\d+)\)</pos>");
-        return match is { Success: true } ? (int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value)) : null;
     }
 
     // Three join points from the seed, in the day's middle, at least 5000 ticks apart.

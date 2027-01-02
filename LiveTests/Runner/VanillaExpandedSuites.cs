@@ -15,48 +15,46 @@ internal sealed class VfeSecuritySuite(Peer hostPeer, Peer clientPeer, Cancellat
                 "https://github.com/Vanilla-Expanded/VanillaFurnitureExpanded-Security"), Compat],
         (h, c, t) => new VfeSecuritySuite(h, c, t));
 
-    // The barrier's cooldown between transitions, from its def.
-    private const int CooldownTicks = 10 * 60;
-
     protected override string Prefix => "VFES";
     protected override string[] CompatFor => ["vanillaexpanded.vfesecurity"];
 
-    // Saved only when false.
-    private static bool Powered(XElement barrier) => Value(barrier, "powerOn") == null;
     private static bool Submerged(XElement barrier) => Value(barrier, "submerged") == "True";
 
-    // Ready for the next transition: powered and past the cooldown.
-    private Task<JsonObject[]> UntilReady() =>
-        RunUntil(i => Powered(Thing(i)) && (int)i["tick"]! - int.Parse(Value(Thing(i), "lastUsedTick") ?? "0") >= CooldownTicks);
+    // Ready for the next transition: powered, past the cooldown and not in one.
+    private async Task<JsonObject[]> UntilReadyAsync()
+    {
+        await RunAndStopAsync("barrier ready", new JsonObject { ["thing"] = "barrier" });
+        return await WaitThings();
+    }
 
-    private static XElement Thing(JsonObject inspected) => XElement.Parse((string)inspected["things"]!["barrier"]!["saved"]!);
+    private async Task<JsonObject[]> UntilSubmergedAsync(bool submerged)
+    {
+        await RunAndStopAsync("barrier submerged", new JsonObject { ["thing"] = "barrier", ["submerged"] = submerged });
+        return await WaitThings(t => Submerged(t["barrier"]) == submerged);
+    }
 
     protected override IEnumerable<ModCase> ModCases() =>
     [
         new("VFES01", "Concealed barrier with a charged battery", async () =>
-            new JsonObject { ["spawned"] = await SpawnPowered(("barrier", "VFES_ConcealedBarrier")), ["ready"] = Arr(await UntilReady()) }),
+            new JsonObject { ["spawned"] = await SpawnPowered(("barrier", "VFES_ConcealedBarrier")), ["ready"] = Arr(await UntilReadyAsync()) }),
         // The mod's own action transitions every selected barrier, and compat makes the synced call act on the one
         // pressed: without the sync, only the presser's barrier goes down.
         new("VFES02", "Client submerges it", async () =>
         {
             await PressLabel(client, "barrier", "VFES_Submerge");
-            var running = await RunUntilThings(t => Submerged(t["barrier"]));
-            var paused = await WaitThings(t => Submerged(t["barrier"]));
-            return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(paused) };
+            return Arr(await UntilSubmergedAsync(true));
         }),
         new("VFES03", "Host deploys it after the cooldown", async () =>
         {
-            await UntilReady();
+            await UntilReadyAsync();
             await PressLabel(host, "barrier", "VFES_Deploy");
-            var running = await RunUntilThings(t => !Submerged(t["barrier"]));
-            var paused = await WaitThings(t => !Submerged(t["barrier"]));
-            return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(paused) };
+            return Arr(await UntilSubmergedAsync(false));
         }),
         new("VFES04", "Save/reload keeps a submerged barrier", async () =>
         {
-            await UntilReady();
+            await UntilReadyAsync();
             await PressLabel(client, "barrier", "VFES_Submerge");
-            await RunUntilThings(t => Submerged(t["barrier"]));
+            await UntilSubmergedAsync(true);
             return await SaveReloadKeeps(("barrier", "submerged"), ("barrier", "lastUsedTick"));
         }),
     ];
@@ -84,16 +82,18 @@ internal sealed class VanillaFurnitureExpandedSuite(Peer hostPeer, Peer clientPe
         {
             var set = await GuiGizmo(client, "bin", Slider, Comp, "cleanupTarget", 0.5f);
             return new JsonObject { ["set"] = set.DeepClone(), ["both"] = Arr(await WaitThings(t => Target(t["bin"]) == "0.5")) };
-        }),
+        }) { NeedsWindow = true },
         new("VFE03", "Host drags it to 25%", async () =>
         {
             await GuiGizmo(host, "bin", Slider, Comp, "cleanupTarget", 0.25f);
             return Arr(await WaitThings(t => Target(t["bin"]) == "0.25"));
-        }),
-        new("VFE04", "Save/reload keeps the threshold", () => SaveReloadKeeps(("bin", "cleanupTarget"))),
+        }) { NeedsWindow = true },
+        new("VFE04", "Save/reload keeps the threshold", () => SaveReloadKeeps(("bin", "cleanupTarget"))) { NeedsWindow = true },
     ];
 }
 
+// TODO RIMW-316: nice to have with the next update of this suite: wait and pause in one request
+// (RunAndStopAsync). Don't run the suite only for this.
 /// <summary>
 /// Vanilla Hair Expanded: the hairstyle window a colonist's job opens at a barber table on every peer. Compat syncs
 /// the choice, watched while the window draws, and the confirm and close.
@@ -135,7 +135,7 @@ internal sealed class VanillaHairExpandedSuite(Peer hostPeer, Peer clientPeer, C
             newHair = current == "Scatman" ? "Revolt" : "Scatman";
             var set = await GuiWindow(client, Dialog, "newHairBeardCombo.hairDef", newHair);
             return new JsonObject { ["from"] = current, ["set"] = set.DeepClone() };
-        }),
+        }) { NeedsWindow = true },
         // Confirm sets the job's new hairstyle and closes the window; the colonist then restyles at the table.
         new("VHE04", "Client confirms; the colonist gets the new hair on both peers", async () =>
         {
@@ -143,10 +143,12 @@ internal sealed class VanillaHairExpandedSuite(Peer hostPeer, Peer clientPeer, C
             var running = await RunUntil(i => !Open(i) && Hair(i) == newHair, timeoutSeconds: 180);
             var paused = await WaitInspect(i => !Open(i) && Hair(i) == newHair);
             return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(paused) };
-        }),
+        }) { NeedsWindow = true },
     ];
 }
 
+// TODO RIMW-320: nice to have with the next update of this suite: wait and pause in one request
+// (RunAndStopAsync). Don't run the suite only for this.
 /// <summary>
 /// VFE Pirates: the warcasket customization window, which a colonist's entombing job opens on every peer. Compat sends
 /// colour changes made while it draws, and the accept.
@@ -188,14 +190,14 @@ internal sealed class VfePiratesSuite(Peer hostPeer, Peer clientPeer, Cancellati
             return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(await WaitInspect(Open)) };
         }),
         new("VFEP03", "Client paints the helmet red while the window draws", async () =>
-            (JsonNode)(await GuiWindow(client, Dialog, "project.colorHelmet", new JsonArray(1f, 0f, 0f, 1f))).DeepClone()),
+            (JsonNode)(await GuiWindow(client, Dialog, "project.colorHelmet", new JsonArray(1f, 0f, 0f, 1f))).DeepClone()) { NeedsWindow = true },
         // Accept closes the window and hands the project to the foundry, which saves it.
         new("VFEP04", "Client accepts; both foundries keep the red helmet", async () =>
         {
             await Invoke(client, Dialog, "OnAcceptKeyPressed", on: "window");
             var both = await WaitInspect(i => !Open(i) && Helmet(i) == "RGBA(1.000, 0.000, 0.000, 1.000)");
             return Arr(both);
-        }),
+        }) { NeedsWindow = true },
     ];
 }
 
@@ -223,8 +225,8 @@ internal sealed class TheGeneratorSuite(Peer hostPeer, Peer clientPeer, Cancella
             await PressLabel(client, "genetron", "VQE_GenetronSteamTuning");
             var set = await GuiWindow(client, Tuning, "building.maintenanceMultiplier", 1.5f);
             return new JsonObject { ["set"] = set.DeepClone(), ["both"] = Arr(await WaitThings(t => Maintenance(t["genetron"]) == "1.5")) };
-        }),
-        new("VQEG03", "Save/reload keeps the setting", () => SaveReloadKeeps(("genetron", "maintenanceMultiplier"))),
+        }) { NeedsWindow = true },
+        new("VQEG03", "Save/reload keeps the setting", () => SaveReloadKeeps(("genetron", "maintenanceMultiplier"))) { NeedsWindow = true },
     ];
 }
 
@@ -269,8 +271,9 @@ internal sealed class VfeFactorySuite(Peer hostPeer, Peer clientPeer, Cancellati
     private const string Overclock = "PipeSystem.Window_Overclock";
 
     protected override string Prefix => "VEFP";
-    // The overclock patch is the framework's; Factory itself has no compat patch.
+    // The overclock patch is the framework's; Factory's own patch is for its conveyors and hoppers.
     protected override string[] CompatFor => [VanillaExpandedFramework.PackageId];
+    protected override bool ResyncAfterFailure => true;
 
     private static string? Multiplier(XElement smelter) => Value(smelter, "overclockMultiplier");
 
@@ -282,7 +285,118 @@ internal sealed class VfeFactorySuite(Peer hostPeer, Peer clientPeer, Cancellati
             await PressLabel(client, "smelter", "VFEFactory_Overclock");
             var set = await GuiWindow(client, Overclock, "building.overclockMultiplier", 1.5f);
             return new JsonObject { ["set"] = set.DeepClone(), ["both"] = Arr(await WaitThings(t => Multiplier(t["smelter"]) == "1.5")) };
-        }),
-        new("VEFP03", "Save/reload keeps the overclock", () => SaveReloadKeeps(("smelter", "overclockMultiplier"))),
+        }) { NeedsWindow = true },
+        new("VEFP03", "Save/reload keeps the overclock", () => SaveReloadKeeps(("smelter", "overclockMultiplier"))) { NeedsWindow = true },
+        new("VEFP04", "Client overclocks a smelter at work and closes the window: it finishes sooner, at the same tick for both", OverclockAtWorkAsync) { NeedsWindow = true },
+        new("VEFP05", "Host and client overclock the same smelter at work, each in their own window, and close them one after the other", OverclockTogetherAsync) { NeedsWindow = true },
+        new("VEFP06", "Client overclocks a smelter at work and sets it back: the time left is as before", OverclockAndBackAsync) { NeedsWindow = true },
     ];
+
+    private async Task<JsonNode> OverclockAtWorkAsync()
+    {
+        var before = await StartSmelterAsync();
+        await PressLabel(client, Factory, "VFEFactory_Overclock");
+        await OverclockAsync(client, 1.5f);
+        await CloseAsync(client);
+        var after = await FactoryAsync();
+        RequireTime(before, after, 1.5);
+
+        await RunAndStopAsync("factory finished", new JsonObject { ["within"] = Left(after) + 500 }, "Ultrafast");
+        var end = await FactoryAsync();
+        return end["finished"]!.AsArray().Count == 1 && (int)end["steel"]! == 15
+            ? Evidence(before, after, end)
+            : throw new CaseFailure("The smelter did not put out 15 steel once", Evidence(before, after, end));
+    }
+
+    private async Task<JsonNode> OverclockTogetherAsync()
+    {
+        var before = await StartSmelterAsync();
+        await PressLabel(client, Factory, "VFEFactory_Overclock");
+        await PressLabel(host, Factory, "VFEFactory_Overclock");
+        await OverclockAsync(client, 1.5f);
+        await OverclockAsync(host, 2f);
+        await CloseAsync(client);
+        var first = await FactoryAsync();
+        // In single player the window pauses the game. Here the smelter works on while the host still has theirs open.
+        await RunAsync(GenRareTicks);
+        var worked = await FactoryAsync();
+        await CloseAsync(host);
+        var second = await FactoryAsync();
+        RequireTime(before, first, 2);
+        RequireTime(before, worked, 2);
+        RequireTime(before, second, 2);
+        if (Worked(first, worked) == 0)
+        {
+            throw new CaseFailure("The smelter did not work while the host's window was open", Evidence(before, first, worked, second));
+        }
+
+        return Evidence(before, first, worked, second);
+    }
+
+    private async Task<JsonNode> OverclockAndBackAsync()
+    {
+        var before = await StartSmelterAsync();
+        await PressLabel(client, Factory, "VFEFactory_Overclock");
+        await OverclockAsync(client, 1.5f);
+        await OverclockAsync(client, 1f);
+        await CloseAsync(client);
+        var after = await FactoryAsync();
+        RequireTime(before, after, 1);
+        return Evidence(before, after);
+    }
+
+    // A powered smelter that has worked on its first process for at least one rare tick, just after such a tick.
+    private async Task<JsonNode> StartSmelterAsync()
+    {
+        var id = (int)(await host.RequestAsync("factory layout", "factory_layout", new JsonObject(), ct))["id"]!;
+        // Until then the client still has the smelter of the case before, or none.
+        await FactoryAsync(f => (int)f["id"]! == id);
+        await client.RequestAsync("processor menu", "processor_menu", new JsonObject { ["thing"] = Factory, ["menu"] = "add", ["index"] = 0 }, ct);
+        await FactoryAsync(f => (string?)f["process"] == "VFEFactory_SmeltMetalFromSlag");
+        await host.RequestAsync("fill processor", "processor_filled", new JsonObject { ["thing"] = Factory }, ct);
+        await RunAsync(GenRareTicks + 10);
+        await RunAndStopAsync("after rare tick",
+            new JsonObject { ["thing"] = Factory, ["ticks"] = 10, ["within"] = 2 * GenRareTicks }, "Ultrafast");
+        return await FactoryAsync(f => Left(f) > 0 && Left(f) < (int)f["ticks"]!);
+    }
+
+    private const string Factory = "factory";
+
+    // How often a smelter works, in ticks.
+    private const int GenRareTicks = 250;
+
+    private async Task OverclockAsync(Peer peer, float multiplier)
+    {
+        await GuiWindow(peer, Overclock, "building.overclockMultiplier", multiplier);
+        await FactoryAsync(f => (float)f["overclock"]! == multiplier);
+    }
+
+    private Task CloseAsync(Peer peer) => Invoke(peer, Overclock, "Close", ["false"], on: "window");
+
+    private Task RunAsync(int ticks) =>
+        RunAndStopAsync("ticks", new JsonObject { ["count"] = ticks, ["within"] = ticks + 60 }, "Ultrafast");
+
+    // The smelter, once both peers agree on it and the condition holds.
+    private async Task<JsonNode> FactoryAsync(Func<JsonNode, bool>? condition = null)
+    {
+        var pair = await WaitPeersAsync(new JsonObject { [Factory] = true }, [], r => r["state"]![Factory] is { } f && (condition == null || condition(f)));
+        return pair[0]["state"]![Factory]!.DeepClone();
+    }
+
+    private static int Left(JsonNode factory) => (int)factory["ticks_left"]!;
+
+    // The ticks it has worked in between. The game runs on for a moment after a stop, so they are counted, not assumed.
+    private static int Worked(JsonNode before, JsonNode after) => ((int)after["rare_ticks"]! - (int)before["rare_ticks"]!) * GenRareTicks;
+
+    // Each change cuts both times to whole ticks.
+    private static void RequireTime(JsonNode before, JsonNode after, double overclock)
+    {
+        var (left, ticks) = (Left(before) / overclock - Worked(before, after), (int)before["ticks"]! / overclock);
+        if (Math.Abs(Left(after) - left) > 2 || Math.Abs((int)after["ticks"]! - ticks) > 2)
+        {
+            throw new CaseFailure($"At {overclock:P0} there should be {left:F0} of {ticks:F0} ticks left", Evidence(before, after));
+        }
+    }
+
+    private static JsonArray Evidence(params JsonNode[] states) => new(states.Select(s => (JsonNode?)s.DeepClone()).ToArray());
 }

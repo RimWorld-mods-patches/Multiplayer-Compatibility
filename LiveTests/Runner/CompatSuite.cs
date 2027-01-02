@@ -16,6 +16,13 @@ internal sealed record ModCase(string Id, string Name, Func<Task<JsonNode>> Run,
     /// then BLOCKED with this reason rather than run, and the suite goes on to the next.
     /// </summary>
     public string? BlockedBecause { get; init; }
+
+    /// <summary>
+    /// Whether the case only works while a game draws its interface: a field changed while a window, tab or gizmo draws,
+    /// a mod's settings window used, or something done to what the camera shows. A headless run draws nothing, and
+    /// reports the case BLOCKED instead of running it. A later case that uses what this one sets up needs the mark too.
+    /// </summary>
+    public bool NeedsWindow { get; init; }
 }
 
 /// <summary>
@@ -33,7 +40,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         "1.7 port: https://github.com/UnlimitedHugs/RimworldHugsLib/pull/118");
 
     public static readonly ModRequirement VanillaExpandedFramework = new("oskarpotocki.vanillafactionsexpanded.core",
-        "Vanilla Expanded Framework", "https://github.com/Vanilla-Expanded/VanillaExpandedFramework");
+        "Vanilla Expanded Framework", "https://steamcommunity.com/sharedfiles/filedetails/?id=2023507013");
 
     /// <summary>A Vanilla Expanded mod, from the Vanilla-Expanded GitHub organization.</summary>
     public static ModRequirement VanillaExpanded(string packageId, string name, string repository) =>
@@ -52,9 +59,18 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
 
     /// <summary>
     /// Whether the host syncs its mod settings at the join, and how the client answers when its own differ (see
-    /// <see cref="MultiplayerSuite.Connect(ConfigSync)"/>). The join case's evidence holds the comparison.
+    /// <see cref="MultiplayerSuite.Connect"/>). The join case's evidence holds the comparison.
     /// </summary>
     protected virtual ConfigSync JoinConfigs => ConfigSync.Off;
+
+    /// <summary>Whether the game holds several colonies; the client then joins as a spectator.</summary>
+    protected virtual bool Multifaction => false;
+
+    /// <summary>
+    /// Waits for what must end before the host's game is hosted, which replaces it. A mod may still work on it in the
+    /// background just after the start, soonest seen in a headless run.
+    /// </summary>
+    protected virtual Task BeforeHostingAsync() => Task.CompletedTask;
 
     /// <summary>Window types whose open count each peer reports, and the peers must agree on.</summary>
     protected virtual string[] Windows => [];
@@ -65,12 +81,12 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     private List<ModCase> AllCases => modCases ??= CheckIds(
     [
         new($"{Prefix}-join", JoinConfigs == ConfigSync.Off ? "Host and direct join" : $"Host and direct join, config sync: {JoinConfigs}",
-            () => Connect(JoinConfigs)),
+            HostAndJoinAsync),
         new($"{Prefix}-compat", "Multiplayer Compatibility initializes on both peers", CompatInitialized),
         .. ModCases(),
     ]);
 
-    public override List<CaseResult> Cases => cases ??= AllCases.Select(c => new CaseResult(c.Id, c.Name)).ToList();
+    public override List<CaseResult> Cases => cases ??= AllCases.Select(c => new CaseResult(c.Id, c.Name) { NeedsWindow = c.NeedsWindow }).ToList();
 
     private List<ModCase> CheckIds(List<ModCase> all)
     {
@@ -132,6 +148,12 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     {
         Console.WriteLine("Warm-joining the client, so the next case starts from the host's game...");
         await ResyncClientAsync();
+    }
+
+    private async Task<JsonNode> HostAndJoinAsync()
+    {
+        await BeforeHostingAsync();
+        return await Connect(JoinConfigs, Multifaction);
     }
 
     private Task<JsonNode> CompatInitialized()
@@ -232,14 +254,14 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     /// ("thing" or "comp:Type") while it draws, as its slider or list would.
     /// </summary>
     protected Task<JsonObject> GuiGizmo(Peer peer, string thing, string gizmo, string on, string field, JsonNode value) =>
-        Gui(peer, new JsonObject
+        GuiRequest(peer, new JsonObject
         {
             ["target"] = "gizmo", ["thing"] = thing, ["gizmo"] = gizmo, ["on"] = on, ["field"] = field, ["value"] = value,
         });
 
     /// <summary>Changes a field of the open window of this type on one peer while it draws.</summary>
     protected Task<JsonObject> GuiWindow(Peer peer, string window, string field, JsonNode value) =>
-        Gui(peer, new JsonObject
+        GuiRequest(peer, new JsonObject
         {
             ["target"] = "window", ["window"] = window, ["on"] = "window", ["field"] = field, ["value"] = value,
         });
@@ -251,7 +273,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     /// </summary>
     protected Task<JsonObject> GuiTabInvokeAsync(Peer peer, string thing, string tab, string draw, string invoke)
     {
-        return Gui(peer, new JsonObject
+        return GuiRequest(peer, new JsonObject
         {
             ["target"] = "tab", ["thing"] = thing, ["tab"] = tab, ["draw"] = draw, ["invoke"] = invoke,
             ["args"] = new JsonArray(thing),
@@ -261,26 +283,43 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     /// <summary>As GuiTabInvokeAsync, but sets a field of the thing by path while the row draws, as a widget that writes it does.</summary>
     protected Task<JsonObject> GuiTabFieldAsync(Peer peer, string thing, string tab, string draw, string field, JsonNode value)
     {
-        return Gui(peer, new JsonObject
+        return GuiRequest(peer, new JsonObject
         {
             ["target"] = "tab", ["thing"] = thing, ["tab"] = tab, ["draw"] = draw, ["on"] = "thing", ["field"] = field, ["value"] = value,
         });
     }
 
-    private async Task<JsonObject> Gui(Peer peer, JsonObject request)
+    /// <summary>
+    /// Requests an action that answers once the peer's game has drawn, and is BLOCKED when the game draws nothing. The
+    /// action must reset the count that the harness's "gui status" reports. For an action whose request "gui status"
+    /// does not know, so that it never reports it as waiting; the harness's WaitDrawn needs that.
+    /// </summary>
+    protected async Task<JsonObject> DrawnAsync(Peer peer, string action, string phase, JsonObject request)
     {
+        RequireDrawing(peer, action);
         try
         {
-            return await peer.RequestAsync("gui", "gui_set", request, ct);
+            return await peer.RequestAsync(action, phase, request, ct);
         }
         catch (TimeoutException)
         {
             var status = await peer.EventAsync("gui status", "gui_status", ct);
-            // RimWorld 1.7's engine runs no OnGUI for a covered or hidden game window.
+            // RimWorld 1.7's engine runs no OnGUI for a window that is not shown.
             if ((int?)status["events"] == 0)
-                throw new CaseBlocked($"the {peer.Role} game ran no OnGUI: its window was covered or minimized, "
-                    + "and RimWorld 1.7 draws no UI for a window that is not shown. Keep both game windows visible");
+                throw new CaseBlocked($"the {peer.Role} game drew nothing: 0 OnGUI events while '{action}' waited. "
+                    + "RimWorld 1.7 draws no UI for a window that is not shown. Keep both game windows visible, the session "
+                    + "unlocked and the display on, and run the suite again");
             throw new CaseFailure($"{peer.Role} did not make the change: {status.ToJsonString()}");
+        }
+    }
+
+    // A headless game never draws, so there is nothing to wait for. A case marked with NeedsWindow does not get here.
+    private static void RequireDrawing(Peer peer, string action)
+    {
+        if (peer.Headless)
+        {
+            throw new CaseBlocked($"'{action}' waits for the {peer.Role} game to draw, and a headless game draws nothing. "
+                + "Run it without --headless");
         }
     }
 
@@ -291,6 +330,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     protected async Task<JsonNode> ClearAroundAsync(string around, int radius)
     {
         await host.RequestAsync("clear", "cleared", new JsonObject { ["around"] = around, ["radius"] = radius }, ct);
+        await BothHaveAsync();
         return Arr(await WaitInspect());
     }
 
@@ -324,6 +364,35 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         {
             await peer.RequestAsync("set static", "set", new JsonObject { ["type"] = type, ["path"] = path, ["value"] = value }, ct);
         }
+    }
+
+    /// <summary>
+    /// Uses the controls of a mod's settings window on one peer, one in each draw, then closes it; see the use settings
+    /// action; <paramref name="modClass"/> names its Mod class if it has several. BLOCKED when the peer draws nothing. A
+    /// request that times out is given up, so the next one can start.
+    /// </summary>
+    protected async Task<JsonObject> UseSettingsAsync(Peer peer, string mod, (string Control, JsonNode Value)[] steps,
+        int idle = 0, bool hold = false, JsonObject? state = null, string? modClass = null, string? window = null)
+    {
+        var request = new JsonObject
+        {
+            ["mod"] = mod, ["class"] = modClass, ["window"] = window, ["idle"] = idle, ["hold"] = hold,
+            ["steps"] = new JsonArray(steps.Select(s => (JsonNode?)new JsonObject
+            {
+                ["control"] = s.Control, ["value"] = s.Value.DeepClone(),
+            }).ToArray()),
+        };
+        if (state != null)
+        {
+            request["state"] = state;
+        }
+
+        // The answer belongs to the event it came in; a case adds a copy to its evidence.
+        var used = (JsonObject)(await WaitDrawn(peer, "use settings", "settings_used", request, timeoutSeconds: 30,
+            status: "give up settings")).DeepClone();
+        return (string?)used["missing"] is { } missing
+            ? throw new CaseFailure($"The settings window of {mod} drew no control \"{missing}\"", used)
+            : used;
     }
 
     /// <summary>Calls a mod's static method with named things on both peers, through a synchronized command.</summary>
@@ -366,6 +435,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         await peer.RequestAsync("gizmo option", "gizmo_option", request, ct);
     }
 
+    // TODO RIMW-295: suites move to RunAndStopAsync, which waits and pauses in one request.
     /// <summary>
     /// Runs the game at normal speed until the condition holds on the host's state report, then pauses. The peers are
     /// compared once paused, with WaitPeersAsync: while the game runs the client is a few ticks behind.
@@ -373,6 +443,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     protected async Task<JsonObject> RunUntilStateAsync(JsonObject state, Func<JsonObject, bool> condition, int timeoutSeconds = 120)
     {
         var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        var looks = new Looks();
         await host.InvokeAsync("resume", ct);
         try
         {
@@ -389,7 +460,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
                     throw new CaseFailure("The host's state did not reach the condition: " + report.ToJsonString());
                 }
 
-                await Task.Delay(500, ct);
+                await looks.NextAsync(ct);
             }
         }
         finally
@@ -399,58 +470,141 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     }
 
     /// <summary>
-    /// A step of a bill case, taken with the game paused: each peer's log from now, host first, and the host's tick.
+    /// Runs the game until it pauses itself, as soon as a condition of the test mod's run until action holds on the host. For
+    /// a case that acts on something while it still goes on: the pause of <see cref="RunUntilStateAsync"/> is a request after
+    /// the one that saw the condition, and by then a drive or a flight can be over. With "within" the wait also fails after
+    /// that many ticks.
+    /// </summary>
+    private async Task RunUntilStoppedAsync(string until, JsonObject? with = null, string speed = "Normal", int timeoutSeconds = 180)
+    {
+        var request = with ?? [];
+        request["until"] = until;
+        request["speed"] = speed;
+        try
+        {
+            var stopped = await host.RequestAsync("run until", "run_stopped", request, ct, timeoutSeconds);
+            if ((bool?)stopped["late"] == true)
+            {
+                await WaitPair(p => p.All(MultiplayerAcceptance.Paused));
+                throw new CaseFailure($"The game did not reach this in {request["within"]} ticks: {request.ToJsonString()}");
+            }
+        }
+        catch (TimeoutException)
+        {
+            await host.RequestAsync("run until", "run_stopped", new JsonObject { ["until"] = "nothing" }, ct);
+            // A desync also stops the game; the failure then names it.
+            await WaitPair();
+            throw new CaseFailure($"The game did not reach this in {timeoutSeconds} s: {request.ToJsonString()}");
+        }
+
+        await WaitPair(p => p.All(MultiplayerAcceptance.Paused));
+    }
+
+    // Set while a case runs in WithOrdinaryPauseAsync.
+    private bool ordinaryPause;
+
+    /// <summary>
+    /// Runs the paused game until a condition of the test mod's holds, one of its <c>ExactConditions</c>, and both games stop
+    /// themselves at the same tick, at the end of that step: at most 14 ticks late at Ultrafast, 5 at Superfast and none at
+    /// Normal. It fails after "within" ticks, 10,000 without it. A case that needs something to be still going on names a
+    /// slower speed than Ultrafast when 14 ticks are too many. In <see cref="WithOrdinaryPauseAsync"/> it is the ordinary
+    /// pause, at Normal unless the wait names a speed.
+    /// </summary>
+    protected async Task RunAndStopAsync(string until, JsonObject? with = null, string? speed = null, int timeoutSeconds = 300)
+    {
+        if (ordinaryPause)
+        {
+            await RunUntilStoppedAsync(until, with, speed ?? "Normal", timeoutSeconds);
+            return;
+        }
+
+        // Multiplayer sends nothing from a game that is loading, such as the world after a button of a caravan or a new map,
+        // and both games have to send their part of the wait.
+        await WaitPair(p => p.All(v => !(bool)v["loading"]!));
+        await RunUntilExactAsync(until, with, speed ?? "Ultrafast", timeoutSeconds);
+    }
+
+    /// <summary>
+    /// Runs a case with the ordinary pause throughout. For the cases about joining: they pause as players do, through the
+    /// server, before somebody joins and after it.
+    /// </summary>
+    protected async Task<JsonNode> WithOrdinaryPauseAsync(Func<Task<JsonNode>> run)
+    {
+        ordinaryPause = true;
+        try
+        {
+            return await run();
+        }
+        finally
+        {
+            ordinaryPause = false;
+        }
+    }
+
+    /// <summary>
+    /// The tick of a map's own clock, or of the first map's without an ID. What a mod or the test mod notes in the game's
+    /// tick has the time of this clock. With async time the "game_tick" of a snapshot and the "tick" of a state report can
+    /// be the world's, which runs ahead while a fight holds the map at normal speed.
+    /// </summary>
+    protected static int MapTick(JsonObject snapshot, int? map = null)
+    {
+        var maps = snapshot["maps"]!.AsArray();
+        return (int)(map == null ? maps[0] : maps.Single(m => (int)m!["id"]! == map))!["ticks"]!;
+    }
+
+    /// <summary>The <see cref="MapTick"/> of the host's game now, for a step that starts in the paused game.</summary>
+    protected async Task<int> MapTickAsync()
+    {
+        return MapTick(await host.SnapshotAsync(ct));
+    }
+
+    // How long a worker may take to its next ingredient search, in ticks.
+    private const int BillWorkTicks = 10800;
+
+    /// <summary>
+    /// A step of a bill case, taken with the game paused: each peer's log from now, host first, and the map's tick.
     /// Only searches at or after the tick count, so nothing logged before the step can stand in for a search after it.
     /// </summary>
     protected async Task<(LogTail[] Tails, int Tick)> BillSearchCheckpointAsync()
     {
         LogTail[] tails = [new LogTail(host.LogPath), new LogTail(client.LogPath)];
-        return (tails, (int)(await host.SnapshotAsync(ct))["game_tick"]!);
+        return (tails, await MapTickAsync());
     }
 
     /// <summary>
-    /// Runs the game until each peer logs the worker's first ingredient search since the step that found ingredients
-    /// and that the game tick or a command ran, not a player's interface, then pauses; a search a paused command runs
-    /// counts too. Returns the host's bill_search event, then the client's (see <see cref="BillSearches"/>). Reading
-    /// the search itself, rather than the worker's job once the game pauses, keeps what a case judges the same however
-    /// far the game runs before it pauses, or a desync stops it.
+    /// Runs the paused game until the worker's first ingredient search since the step that found ingredients and that the
+    /// game tick or a command ran, not a player's interface; a search a paused command runs counts too. Returns the host's
+    /// bill_search event, then the client's (see <see cref="BillSearches"/>). Reading the search itself, rather than the
+    /// worker's job once the game pauses, keeps what a case judges the same however far the game runs before it pauses.
+    /// Two picks that differ are returned also when a desync stopped the game, as the picks say more.
     /// </summary>
-    protected async Task<JsonObject[]> NextBillSearchAsync((LogTail[] Tails, int Tick) step, string worker,
-        int timeoutSeconds)
+    protected async Task<JsonObject[]> NextBillSearchAsync((LogTail[] Tails, int Tick) step, string worker)
     {
-        var found = new JsonObject?[2];
-        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
-        await host.InvokeAsync("resume", ct);
+        Exception? stopped = null;
         try
         {
-            while (true)
+            await RunAndStopAsync("bill search", new JsonObject
             {
-                for (var i = 0; i < 2; i++)
-                {
-                    found[i] ??= step.Tails[i].ReadNewLines().Select(BillSearches.Event)
-                        .FirstOrDefault(e => (e != null) && ((string?)e["pawn"] == worker)
-                            && ((bool?)e["interface"] != true) && ((bool?)e["result"] == true)
-                            && (BillSearches.Tick(e) >= step.Tick));
-                }
-
-                if ((found[0] != null) && (found[1] != null))
-                {
-                    return [found[0]!, found[1]!];
-                }
-
-                if (DateTime.UtcNow >= deadline)
-                {
-                    throw new CaseFailure($"{worker} searched for no ingredients in {timeoutSeconds} s: host "
-                        + $"{found[0]?.ToJsonString() ?? "none"}, client {found[1]?.ToJsonString() ?? "none"}");
-                }
-
-                await Task.Delay(50, ct);
-            }
+                ["pawn"] = worker, ["since"] = step.Tick, ["within"] = BillWorkTicks,
+            });
+            // At the same tick, so the client has made the host's searches too.
+            await WaitPeersAsync([], []);
         }
-        finally
+        catch (Exception e) when (e is CaseFailure or TimeoutException)
         {
-            await host.InvokeAsync("pause", ct);
+            stopped = e;
         }
+
+        var found = step.Tails.Select(t => BillSearches.First(t.ReadNewLines(), worker, step.Tick)).ToArray();
+        if (found is [{ } onHost, { } onClient]
+            && (stopped == null || BillSearches.Pick(onHost) != BillSearches.Pick(onClient)))
+        {
+            return [onHost, onClient];
+        }
+
+        throw new CaseFailure($"{stopped?.Message ?? "The game stopped"}; {worker}'s first search: host "
+            + $"{found[0]?.ToJsonString() ?? "none"}, client {found[1]?.ToJsonString() ?? "none"}",
+            (stopped as CaseFailure)?.Evidence);
     }
 
     /// <summary>A component's saved XML in a state report, from every map, the game and the world.</summary>
@@ -458,6 +612,18 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     {
         var found = state["components"]?[component]?.AsObject();
         return found == null ? "" : string.Join("\n", found.Select(f => (string?)f.Value));
+    }
+
+    /// <summary>
+    /// Waits until both games have run every command that the host has run by now. The host answers a request such as a
+    /// layout or a new map once it has run it itself, and the client runs it a moment later: until then the client still has
+    /// what the case before left, and must not be asked to do something with the new things.
+    /// </summary>
+    protected async Task BothHaveAsync(int timeoutSeconds = 60)
+    {
+        // A command runs at the same timer in every game, also in a paused one, and the timer stands still in a long event.
+        var ran = (int)(await host.SnapshotAsync(ct))["timer"]!;
+        await WaitPair(p => p.All(v => (int)v["timer"]! > ran), timeoutSeconds);
     }
 
     /// <summary>
@@ -469,6 +635,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         Func<JsonObject, bool>? condition = null, int timeoutSeconds = 30)
     {
         var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        var looks = new Looks();
         while (true)
         {
             await WaitPair(timeoutSeconds: timeoutSeconds);
@@ -503,7 +670,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
                 throw new CaseFailure("Peers did not agree: " + last);
             }
 
-            await Task.Delay(500, ct);
+            await looks.NextAsync(ct);
         }
     }
 
@@ -511,6 +678,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
     protected Task Designate(Peer peer, string type, JsonObject? fields = null, string? at = null) =>
         peer.RequestAsync("designate", "designated", new JsonObject { ["type"] = type, ["fields"] = fields ?? [], ["at"] = at }, ct);
 
+    // TODO RIMW-295: suites move to RunAndStopAsync, which waits and pauses in one request.
     /// <summary>Runs the game at normal speed until the condition holds on both peers, then pauses.</summary>
     protected async Task<JsonObject[]> RunUntil(Func<JsonObject, bool> condition, string[]? count = null, int timeoutSeconds = 120)
     {
@@ -525,6 +693,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         }
     }
 
+    // TODO RIMW-295: suites move to RunAndStopAsync, which waits and pauses in one request.
     /// <summary>As RunUntil, with the condition on the named things' saved XML.</summary>
     protected Task<JsonObject[]> RunUntilThings(Func<Dictionary<string, XElement>, bool> condition, int timeoutSeconds = 120) =>
         RunUntil(i => condition(Saved(i)), timeoutSeconds: timeoutSeconds);
@@ -538,6 +707,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         int timeoutSeconds = 60, bool allowRunning = false)
     {
         var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        var looks = new Looks();
         var request = new JsonObject
         {
             ["count"] = new JsonArray((count ?? []).Select(c => (JsonNode)c).ToArray()),
@@ -559,7 +729,7 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
                 last = "condition not met: " + Summary(pair[0]);
             if (DateTime.UtcNow >= deadline)
                 throw new TimeoutException("Peers did not converge: " + last);
-            await Task.Delay(500, ct);
+            await looks.NextAsync(ct);
         }
     }
 
@@ -568,6 +738,14 @@ internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, Cancellation
         WaitInspect(condition == null ? null : i => condition(Saved(i)), timeoutSeconds: timeoutSeconds);
 
     protected static bool Spawned(JsonObject inspected, string name) => (bool?)inspected["things"]?[name]?["spawned"] == true;
+
+    /// <summary>A named thing's cell in an inspect, from its saved XML.</summary>
+    protected static (int X, int Z)? Pos(JsonNode? inspected, string name)
+    {
+        var saved = (string?)inspected?["things"]?[name]?["saved"];
+        var match = saved == null ? null : System.Text.RegularExpressions.Regex.Match(saved, @"<pos>\((-?\d+), -?\d+, (-?\d+)\)</pos>");
+        return match is { Success: true } ? (int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value)) : null;
+    }
 
     protected static int Count(JsonObject inspected, string group, string key) => (int?)inspected[group]?[key] ?? 0;
 
