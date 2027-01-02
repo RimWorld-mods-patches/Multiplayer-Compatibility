@@ -39,13 +39,11 @@ internal sealed class CommonSenseSuite(Peer hostPeer, Peer clientPeer, Cancellat
     ];
 }
 
-// TODO RIMW-312: nice to have with the next update of this suite: wait and pause in one request
-// (RunAndStopAsync). Don't run the suite only for this.
 /// <summary>Smarter Construction: its random construction order and caches, while colonists build.</summary>
 internal sealed class SmarterConstructionSuite(Peer hostPeer, Peer clientPeer, CancellationToken token) : CompatSuite(hostPeer, clientPeer, token)
 {
     public static readonly SuiteDefinition Definition = MultiplayerSuite.Define("smarter-construction", "Smarter Construction while colonists build",
-        [new("dhultgren.smarterconstruction", "Smarter Construction", "https://github.com/dhultgren/rimworld-smarter-construction/releases"), Compat],
+        [WorkshopMod("dhultgren.smarterconstruction", "Smarter Construction", 2202185773), Compat],
         (h, c, t) => new SmarterConstructionSuite(h, c, t));
 
     private static readonly string[] Walls = ["wall1", "wall2", "wall3", "wall4"];
@@ -62,9 +60,8 @@ internal sealed class SmarterConstructionSuite(Peer hostPeer, Peer clientPeer, C
         {
             // The quicktest map has walls of its own.
             var before = Count((await WaitInspect(count: ["Wall"]))[0], "counts", "Wall");
-            var running = await RunUntil(i => Count(i, "counts", "Wall") == before + Walls.Length, ["Wall"], 180);
-            var paused = await WaitInspect(i => Count(i, "counts", "Wall") == before + Walls.Length, ["Wall"]);
-            return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(paused) };
+            await RunAndStopAsync("walls built", new JsonObject { ["count"] = before + Walls.Length, ["within"] = 30_000 }, "Ultrafast");
+            return Arr(await WaitInspect(i => Count(i, "counts", "Wall") == before + Walls.Length, ["Wall"]));
         }),
     ];
 }
@@ -73,7 +70,7 @@ internal sealed class SmarterConstructionSuite(Peer hostPeer, Peer clientPeer, C
 internal sealed class DubsBadHygieneSuite(Peer hostPeer, Peer clientPeer, CancellationToken token) : CompatSuite(hostPeer, clientPeer, token)
 {
     public static readonly SuiteDefinition Definition = MultiplayerSuite.Define("dubs-bad-hygiene", "Dubs Bad Hygiene fertilizer and plumbing designators",
-        [new("dubwise.dubsbadhygiene", "Dubs Bad Hygiene", "https://github.com/Dubwise56/Dubs-Bad-Hygiene"), Compat],
+        [WorkshopMod("dubwise.dubsbadhygiene", "Dubs Bad Hygiene", 836308268), Compat],
         (h, c, t) => new DubsBadHygieneSuite(h, c, t));
 
     private const string Fertilizer = "DubsBadHygiene.Designator_AreaPlaceFertilizer";
