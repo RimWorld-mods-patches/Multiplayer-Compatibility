@@ -10,8 +10,7 @@ internal sealed class VanillaExpandedFrameworkSuite(Peer hostPeer, Peer clientPe
         "vanilla-expanded-framework", "Vanilla Expanded Framework pipe system buttons",
         [
             VanillaExpandedFramework,
-            new("vanillaexpanded.vchemfuele", "Vanilla Chemfuel Expanded",
-                "https://github.com/Vanilla-Expanded/VanillaChemfuelExpanded"),
+            WorkshopMod("vanillaexpanded.vchemfuele", "Vanilla Chemfuel Expanded", 2792917473),
             Compat,
         ],
         (h, c, t) => new VanillaExpandedFrameworkSuite(h, c, t));

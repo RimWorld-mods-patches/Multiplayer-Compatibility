@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using HarmonyLib;
 using LudeonTK;
@@ -31,6 +32,23 @@ public static partial class Actions
         {
             var thing = NamedThing(Str(request, "thing"));
             return () => thing is not { Spawned: true };
+        };
+        ExactConditions["walls built"] = request =>
+        {
+            var count = Int(request, "count", 0);
+            return () => Find.Maps[0].listerThings.ThingsOfDef(ThingDefOf.Wall).Count >= count;
+        };
+        // Hair and Pirates open the same dialog on both peers as part of the pawn's job.
+        ExactConditions["dialog opened"] = request =>
+        {
+            var dialog = Str(request, "dialog");
+            return () => Find.WindowStack.Windows.Any(w => w.GetType().FullName == dialog);
+        };
+        ExactConditions["restyled"] = request =>
+        {
+            var pawn = (Pawn)NamedThing("colonist");
+            var hair = Str(request, "hair");
+            return () => pawn.story.hairDef.defName == hair;
         };
         ExactConditions["powered"] = request =>
         {

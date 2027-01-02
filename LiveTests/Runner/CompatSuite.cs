@@ -33,18 +33,19 @@ internal sealed record ModCase(string Id, string Name, Func<Task<JsonNode>> Run,
 internal abstract class CompatSuite(Peer hostPeer, Peer clientPeer, CancellationToken token)
     : MultiplayerSuite(hostPeer, clientPeer, token)
 {
+    // The local build or bundle supplies compat itself (source "self" in livetests.json).
     public static readonly ModRequirement Compat = new("rwmt.multiplayercompatibility", "Multiplayer Compatibility",
         "https://github.com/rwmt/Multiplayer-Compatibility");
 
+    // HugsLib Workshop item 818773962 only lists versions through 1.6. This suite needs the 1.7 port.
     public static readonly ModRequirement HugsLib = new("unlimitedhugs.hugslib", "HugsLib",
         "1.7 port: https://github.com/UnlimitedHugs/RimworldHugsLib/pull/118");
 
     public static readonly ModRequirement VanillaExpandedFramework = new("oskarpotocki.vanillafactionsexpanded.core",
         "Vanilla Expanded Framework", "https://steamcommunity.com/sharedfiles/filedetails/?id=2023507013");
 
-    /// <summary>A Vanilla Expanded mod, from the Vanilla-Expanded GitHub organization.</summary>
-    public static ModRequirement VanillaExpanded(string packageId, string name, string repository) =>
-        new(packageId, name, "https://github.com/Vanilla-Expanded/" + repository);
+    public static ModRequirement WorkshopMod(string packageId, string name, long workshopId) =>
+        new(packageId, name, $"https://steamcommunity.com/sharedfiles/filedetails/?id={workshopId}");
 
     private List<CaseResult>? cases;
     private List<ModCase>? modCases;

@@ -11,8 +11,7 @@ internal sealed class VfeSecuritySuite(Peer hostPeer, Peer clientPeer, Cancellat
 {
     public static readonly SuiteDefinition Definition = MultiplayerSuite.Define("vfe-security", "Vanilla Furniture Expanded - Security concealed barrier",
         [VanillaExpandedFramework,
-            new("vanillaexpanded.vfesecurity", "Vanilla Furniture Expanded - Security",
-                "https://github.com/Vanilla-Expanded/VanillaFurnitureExpanded-Security"), Compat],
+            WorkshopMod("vanillaexpanded.vfesecurity", "Vanilla Furniture Expanded - Security", 1845154007), Compat],
         (h, c, t) => new VfeSecuritySuite(h, c, t));
 
     protected override string Prefix => "VFES";
@@ -65,7 +64,8 @@ internal sealed class VanillaFurnitureExpandedSuite(Peer hostPeer, Peer clientPe
     : CompatSuite(hostPeer, clientPeer, token)
 {
     public static readonly SuiteDefinition Definition = MultiplayerSuite.Define("vanilla-furniture-expanded", "Vanilla Furniture Expanded bin cleanup slider",
-        [VanillaExpandedFramework, VanillaExpanded("vanillaexpanded.vfecore", "Vanilla Furniture Expanded", "VanillaFurnitureExpanded"), Compat],
+        [VanillaExpandedFramework,
+            WorkshopMod("vanillaexpanded.vfecore", "Vanilla Furniture Expanded", 1718190143), Compat],
         (h, c, t) => new VanillaFurnitureExpandedSuite(h, c, t));
 
     private const string Slider = "VanillaFurnitureEC.Command_CleanupTarget", Comp = "comp:VanillaFurnitureEC.CompBinClean";
@@ -92,8 +92,6 @@ internal sealed class VanillaFurnitureExpandedSuite(Peer hostPeer, Peer clientPe
     ];
 }
 
-// TODO RIMW-316: nice to have with the next update of this suite: wait and pause in one request
-// (RunAndStopAsync). Don't run the suite only for this.
 /// <summary>
 /// Vanilla Hair Expanded: the hairstyle window a colonist's job opens at a barber table on every peer. Compat syncs
 /// the choice, watched while the window draws, and the confirm and close.
@@ -102,7 +100,8 @@ internal sealed class VanillaHairExpandedSuite(Peer hostPeer, Peer clientPeer, C
     : CompatSuite(hostPeer, clientPeer, token)
 {
     public static readonly SuiteDefinition Definition = MultiplayerSuite.Define("vanilla-hair-expanded", "Vanilla Hair Expanded hairstyle window",
-        [VanillaExpandedFramework, VanillaExpanded("vanillaexpanded.vhe", "Vanilla Hair Expanded", "VanillaHairExpanded"), Compat],
+        [VanillaExpandedFramework,
+            WorkshopMod("vanillaexpanded.vhe", "Vanilla Hair Expanded", 1888705256), Compat],
         (h, c, t) => new VanillaHairExpandedSuite(h, c, t));
 
     private const string Dialog = "VanillaHairExpanded.Dialog_ChangeHairstyle";
@@ -125,9 +124,8 @@ internal sealed class VanillaHairExpandedSuite(Peer hostPeer, Peer clientPeer, C
         {
             await Invoke(client, "VanillaHairExpanded.Building_HairdressingTable", "GetFloatMenuOptions", args: ["colonist"],
                 on: "table", chooseOption: true, optionKey: "VanillaHairExpanded.ChangeHairstyle");
-            var running = await RunUntil(Open, timeoutSeconds: 180);
-            var paused = await WaitInspect(Open);
-            return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(paused) };
+            await RunAndStopAsync("dialog opened", new JsonObject { ["dialog"] = Dialog, ["within"] = 10_000 }, "Ultrafast");
+            return Arr(await WaitInspect(Open));
         }),
         new("VHE03", "Client picks another hairstyle in the window", async () =>
         {
@@ -140,15 +138,12 @@ internal sealed class VanillaHairExpandedSuite(Peer hostPeer, Peer clientPeer, C
         new("VHE04", "Client confirms; the colonist gets the new hair on both peers", async () =>
         {
             await Invoke(client, Dialog, "SetHairstyle", on: "window", closeWindow: true);
-            var running = await RunUntil(i => !Open(i) && Hair(i) == newHair, timeoutSeconds: 180);
-            var paused = await WaitInspect(i => !Open(i) && Hair(i) == newHair);
-            return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(paused) };
+            await RunAndStopAsync("restyled", new JsonObject { ["hair"] = newHair, ["within"] = 10_000 }, "Ultrafast");
+            return Arr(await WaitInspect(i => !Open(i) && Hair(i) == newHair));
         }) { NeedsWindow = true },
     ];
 }
 
-// TODO RIMW-320: nice to have with the next update of this suite: wait and pause in one request
-// (RunAndStopAsync). Don't run the suite only for this.
 /// <summary>
 /// VFE Pirates: the warcasket customization window, which a colonist's entombing job opens on every peer. Compat sends
 /// colour changes made while it draws, and the accept.
@@ -156,8 +151,8 @@ internal sealed class VanillaHairExpandedSuite(Peer hostPeer, Peer clientPeer, C
 internal sealed class VfePiratesSuite(Peer hostPeer, Peer clientPeer, CancellationToken token) : CompatSuite(hostPeer, clientPeer, token)
 {
     public static readonly SuiteDefinition Definition = MultiplayerSuite.Define("vfe-pirates", "Vanilla Factions Expanded - Pirates warcasket window",
-        [VanillaExpandedFramework, VanillaExpanded("oskarpotocki.vfe.pirates", "Vanilla Factions Expanded - Pirates",
-            "VanillaFactionsExpanded-Pirates"), Compat],
+        [VanillaExpandedFramework,
+            WorkshopMod("oskarpotocki.vfe.pirates", "Vanilla Factions Expanded - Pirates", 2723801948), Compat],
         (h, c, t) => new VfePiratesSuite(h, c, t));
 
     private const string Dialog = "VFEPirates.Buildings.Dialog_WarcasketCustomization";
@@ -177,7 +172,8 @@ internal sealed class VfePiratesSuite(Peer hostPeer, Peer clientPeer, Cancellati
             var research = await Research("VFEP_Warcaskets");
             var foundry = await SpawnPowered(("foundry", "VFEP_WarcasketFoundry"));
             var colonist = await Name("colonist", "fighter");
-            await RunUntil(i => Value(Foundry(i), "powerOn") == null);
+            await RunAndStopAsync("powered", new JsonObject { ["thing"] = "foundry", ["within"] = 2_000 }, "Ultrafast");
+            await WaitInspect(i => Value(Foundry(i), "powerOn") == null);
             return new JsonObject { ["research"] = research, ["foundry"] = foundry, ["colonist"] = colonist };
         }),
         // The order is a job, which Multiplayer syncs; the colonist walks to the foundry, and the entombing job opens
@@ -186,8 +182,8 @@ internal sealed class VfePiratesSuite(Peer hostPeer, Peer clientPeer, Cancellati
         {
             await Invoke(client, "VFEPirates.Building_WarcasketFoundry", "GetFloatMenuOptions", args: ["colonist"],
                 on: "foundry", chooseOption: true, optionKey: "VFEPirates.EntombInWarcasket");
-            var running = await RunUntil(Open, timeoutSeconds: 180);
-            return new JsonObject { ["running"] = Arr(running), ["paused"] = Arr(await WaitInspect(Open)) };
+            await RunAndStopAsync("dialog opened", new JsonObject { ["dialog"] = Dialog, ["within"] = 10_000 }, "Ultrafast");
+            return Arr(await WaitInspect(Open));
         }),
         new("VFEP03", "Client paints the helmet red while the window draws", async () =>
             (JsonNode)(await GuiWindow(client, Dialog, "project.colorHelmet", new JsonArray(1f, 0f, 0f, 1f))).DeepClone()) { NeedsWindow = true },
@@ -205,8 +201,8 @@ internal sealed class VfePiratesSuite(Peer hostPeer, Peer clientPeer, Cancellati
 internal sealed class TheGeneratorSuite(Peer hostPeer, Peer clientPeer, CancellationToken token) : CompatSuite(hostPeer, clientPeer, token)
 {
     public static readonly SuiteDefinition Definition = MultiplayerSuite.Define("vqe-the-generator", "Vanilla Quests Expanded - The Generator tuning window",
-        [VanillaExpandedFramework, VanillaExpanded("vanillaquestsexpanded.generator", "Vanilla Quests Expanded - The Generator",
-            "VanillaQuestsExpanded-TheGenerator"), Compat],
+        [VanillaExpandedFramework,
+            WorkshopMod("vanillaquestsexpanded.generator", "Vanilla Quests Expanded - The Generator", 3411401573), Compat],
         (h, c, t) => new TheGeneratorSuite(h, c, t));
 
     private const string Tuning = "VanillaQuestsExpandedTheGenerator.Window_SteamTuning";
@@ -234,8 +230,8 @@ internal sealed class TheGeneratorSuite(Peer hostPeer, Peer clientPeer, Cancella
 internal sealed class Insectoids2Suite(Peer hostPeer, Peer clientPeer, CancellationToken token) : CompatSuite(hostPeer, clientPeer, token)
 {
     public static readonly SuiteDefinition Definition = MultiplayerSuite.Define("vfe-insectoids-2", "Vanilla Factions Expanded - Insectoids 2 hive insect choice",
-        [VanillaExpandedFramework, VanillaExpanded("oskarpotocki.vfe.insectoid2", "Vanilla Factions Expanded - Insectoids 2",
-            "VanillaFactionsExpanded-Insectoids2"), Compat],
+        [VanillaExpandedFramework,
+            WorkshopMod("oskarpotocki.vfe.insectoid2", "Vanilla Factions Expanded - Insectoids 2", 3309003431), Compat],
         (h, c, t) => new Insectoids2Suite(h, c, t));
 
     protected override string Prefix => "VFEI";
@@ -264,8 +260,8 @@ internal sealed class Insectoids2Suite(Peer hostPeer, Peer clientPeer, Cancellat
 internal sealed class VfeFactorySuite(Peer hostPeer, Peer clientPeer, CancellationToken token) : CompatSuite(hostPeer, clientPeer, token)
 {
     public static readonly SuiteDefinition Definition = MultiplayerSuite.Define("vfe-factory", "Vanilla Expanded Framework production overclock, through VFE Factory",
-        [VanillaExpandedFramework, VanillaExpanded("vanillaexpanded.vfefactory", "Vanilla Furniture Expanded - Factory",
-            "VanillaFurnitureExpanded-Factory"), Compat],
+        [VanillaExpandedFramework,
+            WorkshopMod("vanillaexpanded.vfefactory", "Vanilla Furniture Expanded - Factory", 3686924415), Compat],
         (h, c, t) => new VfeFactorySuite(h, c, t));
 
     private const string Overclock = "PipeSystem.Window_Overclock";
