@@ -1,6 +1,6 @@
 # Multiplayer Compatibility live tests
 
-Multiplayer Compatibility's suites for the [RimWorld live-test harness](https://github.com/RimWorld-mods-patches/rimworld-livetests).
+Multiplayer Compatibility's suites for the [RimWorld live-test harness](https://github.com/RimOPS/rimworld-livetests).
 Each suite runs compat against one mod in two native RimWorld 1.7 games, a host and a client joined through
 Multiplayer: it checks that compat initializes for the mod on both peers and logs no error while patching it, and
 its own cases press the mod's buttons, call its methods or use its designators on one peer and compare what the
