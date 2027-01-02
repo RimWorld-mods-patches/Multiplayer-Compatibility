@@ -1,8 +1,8 @@
 # Multiplayer Compatibility coverage
 
-**This file is a snapshot.** It shows the run of all suites on 30 December 2026, and is updated only with a full run for a
-release. New suites and fixes don't change it. The ongoing coverage is in the Multica document "Live-test coverage:
-Multiplayer-Compatibility".
+**Snapshot of 30 December 2026** at compat commit [`e0ded0b`](https://github.com/RimOPS/Multiplayer-Compatibility/commit/e0ded0b059c9aea6abc1ce269aa46b7623e757b2).
+Update this file only after running all suites for a release.
+Record individual suites and fixes in the Multica document "Live-test coverage: Multiplayer-Compatibility".
 
 Of the 60 most subscribed Workshop items on 2026-12-20, **28** have a dedicated suite.
 Twenty-two exercise gameplay and six check loading only. The other 32 have suite tickets in the backlog.
@@ -33,7 +33,7 @@ See [Running it](README.md#running-it) for setup.
 
 ## How the ranking was made
 
-At [integration commit 3f77c3e](https://github.com/RimWorld-mods-patches/Multiplayer-Compatibility/tree/3f77c3e219c7bf522e870a4e7646c113ac301ba9),
+At [integration commit 3f77c3e](https://github.com/RimOPS/Multiplayer-Compatibility/tree/3f77c3e219c7bf522e870a4e7646c113ac301ba9),
 224 C# files in `Source/` and `Source_Referenced/` declare 250 distinct package IDs with `[MpCompatFor]`
 (counted case-insensitively). Those files link to 231 distinct Steam Workshop IDs. Steam's
 `GetPublishedFileDetails` returned details for 224 of them on 2026-12-20.
